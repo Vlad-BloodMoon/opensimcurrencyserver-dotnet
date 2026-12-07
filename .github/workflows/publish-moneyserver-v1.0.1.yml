@@ -1,0 +1,176 @@
+name: Publish MoneyServer v1.0.1 security hotfix
+
+on:
+  push:
+    branches:
+      - security/disable-unpaid-viewer-currency
+    paths:
+      - '.github/workflows/publish-moneyserver-v1.0.1.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout fixed MoneyServer source
+        uses: actions/checkout@v4
+        with:
+          path: money-source
+
+      - name: Checkout BloodMoon OpenSimulator build base
+        uses: actions/checkout@v4
+        with:
+          repository: Vlad-BloodMoon/opensim
+          ref: release/bloodmoon-webrtc.3
+          path: opensim
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgdiplus libc6-dev zip
+
+      - name: Add all currency modules to OpenSimulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d money-source/addon-modules/OpenSim-Grid-MoneyServer
+          test -d money-source/addon-modules/OpenSim-Data-MySQL-MySQLMoneyDataWrapper
+          test -d money-source/addon-modules/OpenSim-Modules-Currency
+          mkdir -p opensim/addon-modules
+          cp -a money-source/addon-modules/. opensim/addon-modules/
+
+      - name: Generate and compile the modules
+        shell: bash
+        working-directory: opensim
+        run: |
+          set -euo pipefail
+          bash ./runprebuild.sh
+          dotnet build --configuration Release OpenSim.sln
+
+      - name: Package server, regions and source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/server dist/regions dist/source
+          cp opensim/bin/MoneyServer.dll dist/server/
+          cp opensim/bin/OpenSim.Data.MySQL.MySQLMoneyDataWrapper.dll dist/server/
+          cp opensim/bin/OpenSim.Modules.Currency.dll dist/regions/
+          test -s dist/server/MoneyServer.dll
+          test -s dist/server/OpenSim.Data.MySQL.MySQLMoneyDataWrapper.dll
+          test -s dist/regions/OpenSim.Modules.Currency.dll
+          if test -f money-source/bin/MoneyServer.ini.example; then
+            cp money-source/bin/MoneyServer.ini.example dist/server/
+          fi
+          if test -f money-source/bin/MoneyServer.dll.config; then
+            cp money-source/bin/MoneyServer.dll.config dist/server/
+          fi
+          cat > dist/INSTALLATION.txt <<'EOF'
+          BloodMoon MoneyServer v1.0.1 — SECURITY HOTFIX (unpaid viewer currency purchases)
+          
+          Upgrade from v1.0.0: Back up the currency database and current MoneyServer.dll.
+          Stop MoneyServer and replace ONLY MoneyServer.dll in the MoneyServer bin
+          directory. Do not overwrite any INI or production credentials.
+          Restart MoneyServer and check that /currency.php responds HTTP 403.
+          
+          The server closes /currency.php, getCurrencyQuote and buyCurrency checkout
+          routes which previously allowed issuing money without payment verification.
+          The region DLL is UNCHANGED in this hotfix; no region restart or DLL swap
+          is necessary if regions already use a compatible v1.0.0 module.
+          The MySQL money wrapper is unchanged.
+          
+          Grids relying on built-in viewer Buy Currency MUST provide a verified
+          alternative purchase service before deploying this fail-closed change.
+          The viewer may show a generic failure message upon attempting to buy currency.
+          
+          Verify balances, transfers and free/paid object purchases after install.
+          See SECURITY_v1.0.1.md for the full security advisory and recovery notes.
+          EOF
+          cp -a money-source/addon-modules/. dist/source/
+          test -s money-source/docs/SECURITY_v1.0.1.md
+          cp money-source/docs/SECURITY_v1.0.1.md dist/SECURITY_v1.0.1.md
+          cp money-source/docs/SECURITY_v1.0.1.md dist/server/SECURITY_v1.0.1.md
+          cp money-source/docs/SECURITY_v1.0.1.md dist/regions/SECURITY_v1.0.1.md
+          test -s money-source/docs/REGION_INSTALLATION.md
+          mkdir -p dist/docs
+          cp money-source/docs/REGION_INSTALLATION.md dist/docs/
+          cp money-source/docs/REGION_INSTALLATION.md dist/server/REGION_INSTALLATION.md
+          cp money-source/docs/REGION_INSTALLATION.md dist/regions/REGION_INSTALLATION.md
+          cp dist/INSTALLATION.txt dist/server/
+          cp dist/INSTALLATION.txt dist/regions/
+          mkdir -p releases
+          (cd dist/server && zip -q -r ../../releases/MoneyServer-1.0.1-Server.zip .)
+          (cd dist/regions && zip -q -r ../../releases/MoneyServer-1.0.1-Regions.zip .)
+          (cd dist/source && zip -q -r ../../releases/MoneyServer-1.0.1-SourceModules.zip .)
+          (cd dist && zip -q -r ../releases/MoneyServer-1.0.1-Complete.zip server regions docs INSTALLATION.txt SECURITY_v1.0.1.md)
+          (cd releases && sha256sum *.zip > SHA256SUMS.txt)
+          ls -lh releases
+
+      - name: Publish GitHub security release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view v1.0.1 >/dev/null 2>&1; then
+            echo 'Release v1.0.1 already exists; do not overwrite it.'
+            exit 1
+          fi
+          cat > release-notes.md <<'EOF'
+          ## Security hotfix — unpaid viewer BM$/currency purchase vulnerability
+
+          **Recommended security update for grid operators using MoneyServer v1.0.0.**
+
+          In the previous implementation, the built-in viewer buy-currency handler
+          could credit currency without independently verifying a payment.
+
+          **v1.0.1 denies all three native viewer purchase routes:** HTTP
+          `/currency.php` (HTTP 403), XML-RPC `buyCurrency`, and
+          XML-RPC `getCurrencyQuote` (explicit `success=false`).
+
+          ### What to install
+          - **Existing v1.0.0 MoneyServer:** replace only `MoneyServer.dll` on
+            the MoneyServer host, after backing up its current DLL and the
+            monetary database. Stop MoneyServer before replacing the DLL.
+          - **No simulator DLL update required for this hotfix** when regions
+            already run a compatible v1.0.0 `OpenSim.Modules.Currency.dll`.
+          - `OpenSim.Data.MySQL.MySQLMoneyDataWrapper.dll` is unchanged.
+          - Keep your existing `MoneyServer.ini` and passwords.
+          - Follow `SECURITY_v1.0.1.md` included in the release downloads.
+
+          ### Downloads
+          - **Server** — server DLLs, example config, docs.
+          - **Regions** — compatible but unchanged region DLL for installations
+            that need it for a full version alignment.
+          - **Complete** — server, region and docs.
+          - **SourceModules** — corresponding source code.
+          - `SHA256SUMS.txt` — archive integrity hashes.
+
+          ### Verification
+          Compiled successfully for the BloodMoon OpenSimulator 0.9.3.1 (.NET 8)
+          branch. On BloodMoon production, verified HTTP 403 at
+          `/currency.php`, normal balance refresh, avatar transfer, free
+          object purchase and paid object purchase. On the test server, the
+          direct XML-RPC purchase paths were also rejected.
+
+          **Important compatibility warning:** grids relying on the viewer's
+          built-in Buy Currency flow must use an independently payment-verified
+          checkout mechanism instead. This release intentionally blocks the
+          native viewer purchase flow. Firestorm may show a generic purchase
+          error. The unrelated BloodMoon PayPal terminal is unchanged.
+
+          For other grids, validate payment integrations and production
+          transactions before the update. Rolling back reopens this issue.
+          EOF
+          gh release create v1.0.1 releases/* \
+            --target "$GITHUB_SHA" \
+            --title "BloodMoon MoneyServer v1.0.1 — Security hotfix (viewer purchases)" \
+            --notes-file release-notes.md \
+            --latest
