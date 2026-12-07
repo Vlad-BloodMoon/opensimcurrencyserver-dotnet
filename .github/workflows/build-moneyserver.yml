@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - fix/mysql-auto-reconnect
+      - security/disable-unpaid-viewer-currency
     paths:
       - 'addon-modules/**'
       - '.github/workflows/build-moneyserver.yml'
