@@ -745,6 +745,17 @@ namespace OpenSim.Grid.MoneyServer
 
         private void CurrencyProcessPHP(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
         {
+            // SECURITY: This HTTP endpoint must never mint or transfer BM$ without a
+            // verified PayPal payment. The official web terminal handles checkout
+            // independently and is not modified by this safeguard.
+            m_log.Warn("[CURRENCY SECURITY]: Viewer currency purchase via /currency.php blocked; use the official BloodMoon web terminal.");
+            if (httpResponse != null)
+            {
+                httpResponse.StatusCode = 403;
+                httpResponse.RawBuffer = Encoding.UTF8.GetBytes("Currency purchase in the viewer is disabled. Please buy BM$ using the official BloodMoon website.");
+            }
+            return;
+
             m_log.InfoFormat("[CURRENCY PROCESS PHP]: Currency Process Starting...");
 
             if (httpRequest == null || httpResponse == null)
@@ -1126,6 +1137,14 @@ namespace OpenSim.Grid.MoneyServer
         }
         public XmlRpcResponse getCurrencyQuote(XmlRpcRequest request, IPEndPoint remoteClient)
         {
+            // Do not offer an unpaid viewer checkout; the payment terminal is on the website.
+            m_log.Warn("[CURRENCY SECURITY]: Viewer getCurrencyQuote request blocked.");
+            return new XmlRpcResponse { Value = new Hashtable
+            {
+                { "success", false },
+                { "message", "Purchase BM$ from the official BloodMoon website. No BM$ were credited." }
+            } };
+
             int amount = 0;
 
             // Protokolliere die eingehende XML-Anfrage
@@ -1168,6 +1187,16 @@ namespace OpenSim.Grid.MoneyServer
         }
         public XmlRpcResponse buyCurrency(XmlRpcRequest request, IPEndPoint remoteClient)
         {
+            // SECURITY: No direct XML-RPC purchase may credit BM$ without payment.
+            // This guard is intentionally independent of CurrencyOnOff to protect
+            // grids that keep that legacy setting on for other economy features.
+            m_log.Warn("[CURRENCY SECURITY]: Viewer buyCurrency request blocked. Website payment is required.");
+            return new XmlRpcResponse { Value = new Hashtable
+            {
+                { "success", false },
+                { "message", "Purchase BM$ from the official BloodMoon website. No BM$ were credited." }
+            } };
+
             Hashtable requestData = (Hashtable)request.Params[0];
             string agentId = requestData["agentId"]?.ToString();
             int amount = (int)requestData["currencyBuy"];
