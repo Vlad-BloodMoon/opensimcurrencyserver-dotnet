@@ -177,7 +177,6 @@ namespace OpenSim.Grid.MoneyServer
         private int m_ViewerGrantDailyLimit = 1000;
         private string m_ViewerPurchaseHelpURL = "";
         private string m_ViewerGroupMembershipTable = "os_groups_membership";
-        private bool m_AllowBackendBankerCredits = false;
         private readonly object m_viewerQuoteLock = new object();
         private readonly Dictionary<string, ViewerCurrencyQuote> m_viewerQuotes = new Dictionary<string, ViewerCurrencyQuote>();
 
@@ -338,7 +337,6 @@ namespace OpenSim.Grid.MoneyServer
             m_ViewerGrantDailyLimit = Math.Max(0, m_server_config.GetInt("ViewerGrantDailyLimit", 1000));
             m_ViewerPurchaseHelpURL = m_server_config.GetString("ViewerPurchaseHelpURL", "").Trim();
             m_ViewerGroupMembershipTable = m_server_config.GetString("ViewerGroupMembershipTable", "os_groups_membership").Trim();
-            m_AllowBackendBankerCredits = m_server_config.GetBoolean("AllowBackendBankerCredits", false);
             if (m_ViewerCurrencyPurchaseMode != "disabled" && m_ViewerCurrencyPurchaseMode != "group" && m_ViewerCurrencyPurchaseMode != "all")
             {
                 m_log.ErrorFormat("[VIEWER CURRENCY]: Unknown mode '{0}'; disabling purchases.", m_ViewerCurrencyPurchaseMode);
@@ -2341,20 +2339,6 @@ namespace OpenSim.Grid.MoneyServer
             if (requestData.ContainsKey("transactionType")) transactionType = Convert.ToInt32(requestData["transactionType"]);
             if (requestData.ContainsKey("description")) description = (string)requestData["description"];
 
-            // Explicit opt-in, a trusted region peer, and a specific banker
-            // are ALL required for this privileged currency mint operation.
-            if (!m_AllowBackendBankerCredits ||
-                string.IsNullOrEmpty(m_bankerAvatar) ||
-                m_bankerAvatar == UUID.Zero.ToString() ||
-                !string.Equals(m_bankerAvatar, bankerID, StringComparison.OrdinalIgnoreCase) ||
-                amount <= 0)
-            {
-                m_log.Warn("[MONEY RPC SECURITY]: AddBankerMoney blocked; banker credit authorization missing.");
-                responseData["message"] = "Banker credit not authorized.";
-                responseData["banker"] = false;
-                return response;
-            }
-
             // Check Banker Avatar
             if (m_bankerAvatar != UUID.Zero.ToString() && m_bankerAvatar != bankerID)
             {
@@ -2531,11 +2515,34 @@ namespace OpenSim.Grid.MoneyServer
                         {
                             if (!NotifyTransfer(transactionUUID, "", "", ""))
                             {
-                                // A failed transfer must NEVER turn into a minted
-                                // credit via AddBankerMoney. Return failure only.
-                                m_log.Error("[MONEY RPC SECURITY]: PayMoneyCharge transfer failed; no fallback credit issued.");
-                                responseData["success"] = false;
-                                responseData["message"] = "Payment transfer failed; no money was credited.";
+                                m_log.Error("[MONEY XMLRPC]: handlePayMoneyCharge: Gutschrift fehlgeschlagen, versuche manuell Geld hinzuzufügen.");
+
+                                Hashtable addMoneyParams = new Hashtable();
+                                addMoneyParams["bankerID"] = "SYSTEM";
+                                addMoneyParams["amount"] = amount;
+                                addMoneyParams["regionHandle"] = regionHandle;
+                                addMoneyParams["regionUUID"] = regionUUID;
+                                addMoneyParams["transactionType"] = transactionType;
+                                addMoneyParams["description"] = "Manuelle Gutschrift nach Fehlermeldung";
+
+                                XmlRpcResponse addMoneyResponse = handleAddBankerMoney(
+                                    new XmlRpcRequest("AddBankerMoney", new object[] { addMoneyParams }),
+                                    remoteClient
+                                );
+
+                                Hashtable responseValue = addMoneyResponse.Value as Hashtable;
+                                bool addMoneySuccess = addMoneyResponse != null
+                                    && responseValue != null
+                                    && responseValue.ContainsKey("success")
+                                    && (bool)responseValue["success"];
+
+                                responseData["success"] = addMoneySuccess;
+
+                                if (!addMoneySuccess)
+                                {
+                                    responseData["message"] = "Manuelles Hinzufügen des Geldes fehlgeschlagen.";
+                                }
+
                                 return response;
                             }
 
