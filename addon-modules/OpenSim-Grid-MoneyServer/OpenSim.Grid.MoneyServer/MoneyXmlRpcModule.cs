@@ -1158,82 +1158,6 @@ namespace OpenSim.Grid.MoneyServer
             }
         }
 
-        private bool CheckGroupMoney(string agentId, string groupId)
-        {
-            m_log.InfoFormat("[CHECK GROUP MONEY]: Checking group membership for agentId: {0}, groupId: {1}", agentId, groupId);
-
-            if (string.IsNullOrEmpty(groupId) || groupId == "00000000-0000-0000-0000-000000000000")
-            {
-                m_log.Info("[CHECK GROUP MONEY]: groupId is empty or set to accept all groups, returning true");
-                return true;
-            }
-
-            MySQLSuperManager dbm = GetLockedConnection();
-
-            try
-            {
-                string sql = "SELECT COUNT(*) FROM os_groups_membership WHERE PrincipalID = ?agentId AND GroupID = ?groupId";
-                using (MySqlCommand cmd = new MySqlCommand(sql, dbm.Manager.dbcon))
-                {
-                    cmd.Parameters.AddWithValue("?agentId", agentId);
-                    cmd.Parameters.AddWithValue("?groupId", groupId);
-
-                    int count = Convert.ToInt32(cmd.ExecuteScalar());
-                    m_log.InfoFormat("[CHECK GROUP MONEY]: Query result: count={0}", count);
-                    return count > 0;
-                }
-            }
-            catch (Exception ex)
-            {
-                m_log.ErrorFormat("[CHECK GROUP MONEY]: Error checking group membership: {0}", ex.Message);
-                return false;
-            }
-            finally
-            {
-                dbm.Release();
-            }
-        }
-
-
-        // Überprüfen, ob der Benutzer Mitglied der angegebenen Gruppe ist
-        private bool IsUserInGroup(string agentId, string groupId)
-        {
-            // IClientAPI
-            m_log.DebugFormat("[IsUserInGroup]: Checking group membership for agentId={0}, groupId={1}", agentId, groupId);
-
-            if (string.IsNullOrEmpty(groupId))
-            {
-                m_log.Debug("[IsUserInGroup]: groupId is empty, returning true");
-                return true; // Keine Einschränkung, wenn groupId nicht gesetzt ist
-            }
-
-            MySQLSuperManager dbm = GetLockedConnection();
-
-            try
-            {
-                // SQL-Abfrage zum Überprüfen der Gruppenmitgliedschaft
-                string sql = "SELECT COUNT(*) FROM os_groups_membership WHERE PrincipalID = ?agentId AND GroupID = ?groupId";
-                using (MySqlCommand cmd = new MySqlCommand(sql, dbm.Manager.dbcon))
-                {
-                    cmd.Parameters.AddWithValue("?agentId", agentId);
-                    cmd.Parameters.AddWithValue("?groupId", groupId);
-
-                    int count = Convert.ToInt32(cmd.ExecuteScalar());
-                    m_log.DebugFormat("[IsUserInGroup]: Query result: count={0}", count);
-                    return count > 0;
-                }
-            }
-            catch (Exception ex)
-            {
-                m_log.ErrorFormat("[IsUserInGroup]: Error checking group membership: {0}", ex.Message);
-                return false;
-            }
-            finally
-            {
-                dbm.Release();
-            }
-        }
-
         public new int CheckMaximumMoney(string userID, int m_CurrencyMaximum)
         {
             MySQLSuperManager dbm = GetLockedConnection();
@@ -1316,53 +1240,6 @@ namespace OpenSim.Grid.MoneyServer
             return parameters;
         }
 
-        private Hashtable PerformGetCurrencyQuote(string agentId, int currencyBuy, string secureSessionId)
-        {
-            m_log.InfoFormat("[PERFORM GET CURRENCY QUOTE]: Generating currency quote for AgentId: {0}", agentId);
-
-            int rate = 100; // 1 = 100L$
-            return new Hashtable
-            {
-                { "success", true },
-                { "currency", new Hashtable
-                    {
-                        { "estimatedCost", currencyBuy / rate }, // Kosten in 
-                        { "currencyBuy", currencyBuy }          // Angeforderte Spielwährung
-                    }
-                },
-                { "confirm", Guid.NewGuid().ToString() }
-            };
-        }
-
-        private Hashtable PerformBuyCurrency(string agentId, int currencyBuy, string secureSessionId)
-        {
-            if (string.IsNullOrEmpty(agentId))
-            {
-                m_log.Error("[PERFORM BUY CURRENCY]: AgentId is null or empty.");
-                return new Hashtable
-                {
-                    { "success", false },
-                    { "message", "AgentId is required." }
-                };
-            }
-
-            if (currencyBuy <= 0)
-            {
-                m_log.Error("[PERFORM BUY CURRENCY]: Invalid currencyBuy amount.");
-                return new Hashtable
-                {
-                    { "success", false },
-                    { "message", "Invalid currencyBuy amount." }
-                };
-            }
-
-            m_log.InfoFormat("[PERFORM BUY CURRENCY]: Processing currency purchase for AgentId: {0}, Amount: {1}", agentId, currencyBuy);
-            return new Hashtable
-            {
-                { "success", true },
-                { "message", $"Successfully purchased {currencyBuy}L$ for {agentId}" }
-            };
-        }
         public XmlRpcResponse getCurrencyQuote(XmlRpcRequest request, IPEndPoint remoteClient)
         {
             Hashtable payload = request != null && request.Params != null &&
