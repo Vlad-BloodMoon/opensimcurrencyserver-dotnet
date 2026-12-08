@@ -177,6 +177,15 @@ namespace OpenSim.Grid.MoneyServer
         private int m_ViewerGrantDailyLimit = 1000;
         private string m_ViewerPurchaseHelpURL = "";
         private string m_ViewerGroupMembershipTable = "os_groups_membership";
+        // Optional isolated, read-only MySQL connection to the grid group database.
+        // Never reuse the money DB's credentials for the group lookup.
+        private bool m_ViewerGroupDatabaseEnabled = false;
+        private string m_ViewerGroupDatabaseHost = "";
+        private string m_ViewerGroupDatabaseName = "";
+        private string m_ViewerGroupDatabaseUser = "";
+        private string m_ViewerGroupDatabasePassword = "";
+        private uint m_ViewerGroupDatabasePort = 3306;
+
         private readonly object m_viewerQuoteLock = new object();
         private readonly Dictionary<string, ViewerCurrencyQuote> m_viewerQuotes = new Dictionary<string, ViewerCurrencyQuote>();
 
@@ -337,6 +346,14 @@ namespace OpenSim.Grid.MoneyServer
             m_ViewerGrantDailyLimit = Math.Max(0, m_server_config.GetInt("ViewerGrantDailyLimit", 1000));
             m_ViewerPurchaseHelpURL = m_server_config.GetString("ViewerPurchaseHelpURL", "").Trim();
             m_ViewerGroupMembershipTable = m_server_config.GetString("ViewerGroupMembershipTable", "os_groups_membership").Trim();
+            m_ViewerGroupDatabaseEnabled = m_server_config.GetBoolean("ViewerGroupDatabaseEnabled", false);
+            m_ViewerGroupDatabaseHost = m_server_config.GetString("ViewerGroupDatabaseHost", "").Trim();
+            m_ViewerGroupDatabaseName = m_server_config.GetString("ViewerGroupDatabaseName", "").Trim();
+            m_ViewerGroupDatabaseUser = m_server_config.GetString("ViewerGroupDatabaseUser", "").Trim();
+            m_ViewerGroupDatabasePassword = m_server_config.GetString("ViewerGroupDatabasePassword", "");
+            int groupPort = m_server_config.GetInt("ViewerGroupDatabasePort", 3306);
+            m_ViewerGroupDatabasePort = groupPort > 0 && groupPort <= 65535 ? (uint)groupPort : 0;
+
             if (m_ViewerCurrencyPurchaseMode != "disabled" && m_ViewerCurrencyPurchaseMode != "group" && m_ViewerCurrencyPurchaseMode != "all")
             {
                 m_log.ErrorFormat("[VIEWER CURRENCY]: Unknown mode '{0}'; disabling purchases.", m_ViewerCurrencyPurchaseMode);
@@ -852,38 +869,61 @@ namespace OpenSim.Grid.MoneyServer
             return true;
         }
 
-        // Operators may point at a group table in another MySQL database,
-        // e.g. robust.os_groups_membership. Never interpolate unchecked SQL.
+        // Optional separate database, used only for checking group membership.
+        // No privileges on the money database are granted to this connection.
+        // If not configured, inaccessible, or malformed, a group grant is DENIED.
         private bool IsViewerUserInGroup(string agentId, string groupId)
         {
-            if (string.IsNullOrEmpty(m_ViewerGroupMembershipTable) ||
-                !System.Text.RegularExpressions.Regex.IsMatch(m_ViewerGroupMembershipTable,
-                    @"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)?$"))
+            if (!m_ViewerGroupDatabaseEnabled)
             {
-                m_log.Error("[VIEWER CURRENCY]: Invalid ViewerGroupMembershipTable; group grant denied.");
+                m_log.Warn("[VIEWER CURRENCY]: Group DB lookup not enabled; group grant denied.");
                 return false;
             }
-            MySQLSuperManager dbm = null;
+            if (string.IsNullOrWhiteSpace(m_ViewerGroupDatabaseHost) ||
+                string.IsNullOrWhiteSpace(m_ViewerGroupDatabaseName) ||
+                string.IsNullOrWhiteSpace(m_ViewerGroupDatabaseUser) ||
+                string.IsNullOrWhiteSpace(m_ViewerGroupDatabasePassword) ||
+                m_ViewerGroupDatabasePort == 0 ||
+                !Regex.IsMatch(m_ViewerGroupMembershipTable ?? "", @"^[A-Za-z0-9_]+$"))
+            {
+                m_log.Error("[VIEWER CURRENCY]: Missing or invalid group database settings; group grant denied.");
+                return false;
+            }
+
             try
             {
-                dbm = GetLockedConnection();
-                using (MySqlCommand cmd = new MySqlCommand(
-                    "SELECT COUNT(*) FROM " + m_ViewerGroupMembershipTable +
-                    " WHERE PrincipalID=@agent AND GroupID=@group", dbm.Manager.dbcon))
+                var builder = new MySqlConnectionStringBuilder
                 {
-                    cmd.Parameters.AddWithValue("@agent", agentId);
-                    cmd.Parameters.AddWithValue("@group", groupId);
-                    return Convert.ToInt64(cmd.ExecuteScalar()) > 0;
+                    Server = m_ViewerGroupDatabaseHost,
+                    Database = m_ViewerGroupDatabaseName,
+                    UserID = m_ViewerGroupDatabaseUser,
+                    Password = m_ViewerGroupDatabasePassword,
+                    Port = m_ViewerGroupDatabasePort,
+                    Pooling = true,
+                    ConnectionTimeout = 5,
+                    DefaultCommandTimeout = 5
+                };
+                using (var connection = new MySqlConnection(builder.ConnectionString))
+                {
+                    connection.Open();
+                    // Table identifier is strictly validated; actual values are SQL parameters.
+                    string sql = "SELECT EXISTS(SELECT 1 FROM `" +
+                        m_ViewerGroupMembershipTable + "` WHERE PrincipalID=@agent AND GroupID=@group LIMIT 1)";
+                    using (var command = new MySqlCommand(sql, connection))
+                    {
+                        command.CommandTimeout = 5;
+                        command.Parameters.AddWithValue("@agent", agentId);
+                        command.Parameters.AddWithValue("@group", groupId);
+                        return Convert.ToInt32(command.ExecuteScalar()) == 1;
+                    }
                 }
             }
             catch (Exception ex)
             {
-                m_log.WarnFormat("[VIEWER CURRENCY]: Group membership cannot be verified; grant denied: {0}", ex.Message);
+                // Do not leak connection strings or passwords through exception messages.
+                m_log.WarnFormat("[VIEWER CURRENCY]: Group DB lookup failed ({0}); group grant denied.",
+                    ex.GetType().Name);
                 return false;
-            }
-            finally
-            {
-                if (dbm != null) dbm.Release();
             }
         }
 
