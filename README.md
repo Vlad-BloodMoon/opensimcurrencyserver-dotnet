@@ -125,12 +125,38 @@ ViewerGrantDailyLimit = "1000"
 ; FR: Adresse d'aide/achat facultative fournie dans l'erreur XML-RPC de Firestorm.
 ViewerPurchaseHelpURL = "https://example.invalid/buy-currency"
 
-; EN: Group membership table. May be database-qualified if group data is elsewhere.
-; FR: Table des membres de groupes, éventuellement préfixée par le nom de la base.
-; EN: Examples: os_groups_membership or robust.os_groups_membership.
-; FR: Exemples : os_groups_membership ou robust.os_groups_membership.
-; EN: The money DB account needs SELECT permission on this table.
-; FR: L'utilisateur MySQL de MoneyServer doit pouvoir lire cette table (SELECT).
+; EN: OPTIONAL separate MySQL access to the Robust group membership database.
+; FR: Connexion MySQL SÉPARÉE et FACULTATIVE à la base des groupes de Robust.
+; EN: Used ONLY in viewer group mode. No change to the [MySql] money connection.
+; FR: Utilisée UNIQUEMENT pour le mode groupe. Aucun changement à la connexion [MySql].
+; EN: false = group grants are rejected; balances and other money functions are unaffected.
+; FR: false = crédits de groupe refusés ; soldes et autres fonctions monétaires inchangés.
+ViewerGroupDatabaseEnabled = "false"
+
+; EN: Hostname of MySQL storing the group membership table.
+; FR: Nom de l'hôte MySQL contenant la table d'appartenance aux groupes.
+ViewerGroupDatabaseHost = "localhost"
+
+; EN: Port of this SECOND MySQL connection (usually 3306).
+; FR: Port de cette DEUXIÈME connexion MySQL (habituellement 3306).
+ViewerGroupDatabasePort = "3306"
+
+; EN: Name of the database containing group membership (e.g. robust).
+; FR: Nom de la base contenant les groupes (par exemple robust).
+ViewerGroupDatabaseName = "robust"
+
+; EN: Dedicated read-only MySQL user (SELECT on membership table ONLY).
+; FR: Utilisateur MySQL dédié en lecture seule (SELECT sur la table des membres UNIQUEMENT).
+ViewerGroupDatabaseUser = "CHANGE_ME_READ_ONLY"
+
+; EN: Password of the dedicated read-only user; keep it private.
+; FR: Mot de passe de l'utilisateur en lecture seule ; gardez-le privé.
+ViewerGroupDatabasePassword = "CHANGE_ME"
+
+; EN: Group membership table name inside ViewerGroupDatabaseName.
+; FR: Nom de la table des membres dans ViewerGroupDatabaseName.
+; EN: Only a table name is accepted, not "database.table".
+; FR: Indiquez uniquement la table, pas "base.table".
 ViewerGroupMembershipTable = "os_groups_membership"
 
 ; EN: Legacy extra group restriction. true additionally restricts even mode "all".
@@ -281,9 +307,9 @@ CheckServerCert = "false"
 | `group` | Explicitly enabled **free grants** to eligible group members, subject to limits | Crédits **gratuits** autorisés aux membres du groupe, soumis aux plafonds |
 | `all` | Explicitly enabled **free grants** to authenticated avatars, subject to limits | Crédits **gratuits** autorisés aux avatars authentifiés, soumis aux plafonds |
 
-**EN:** For `group`, set a real non-zero `CurrencyGroupID`, enable `AllowUnverifiedViewerGrants`, and ensure the MoneyServer database account can read `ViewerGroupMembershipTable`. This is not a paid checkout.
+**EN:** For `group`, set a real non-zero `CurrencyGroupID`, enable `AllowUnverifiedViewerGrants`, and configure a separate read-only Robust connection using `ViewerGroupDatabaseEnabled=true`, `ViewerGroupDatabaseHost`, `ViewerGroupDatabaseName`, `ViewerGroupDatabaseUser`, `ViewerGroupDatabasePassword`, and `ViewerGroupMembershipTable`. This is not a paid checkout.
 
-**FR :** Pour `group`, renseignez un véritable `CurrencyGroupID` non nul, activez volontairement `AllowUnverifiedViewerGrants`, et vérifiez que la base monétaire peut lire `ViewerGroupMembershipTable`. Il ne s'agit pas d'une vente payante.
+**FR :** Pour `group`, renseignez un véritable `CurrencyGroupID` non nul, activez volontairement `AllowUnverifiedViewerGrants`, et configurez une connexion Robust distincte en lecture seule (`ViewerGroupDatabaseEnabled=true` et les paramètres `ViewerGroupDatabase*`). La base monétaire conserve ses identifiants actuels. Il ne s'agit pas d'une vente payante.
 
 **EN:** Existing region modules do not need a configuration or DLL change merely to document these new server-side viewer policy options. The new feature still requires test validation before release.
 
