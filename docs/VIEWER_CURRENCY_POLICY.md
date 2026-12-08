@@ -20,7 +20,6 @@ ViewerPurchaseHelpURL = ""
 CurrencyGroupOnly = false
 CurrencyGroupID = "00000000-0000-0000-0000-000000000000"
 ViewerGroupMembershipTable = "os_groups_membership"
-AllowBackendBankerCredits = false
 ```
 
 All defaults are fail-closed. Settings require a MoneyServer restart. Existing transfers, balances, object sales and independent web payment gateways do not depend on these viewer-grant switches.
@@ -98,6 +97,10 @@ especially for openly connected grids; it is not part of this purchase-policy fi
 - Verify the viewer displays the expected error message/link.
 - Verify independently integrated, payment-verified web credit flows.
 - Review schema for `balances` and `transactions` in each target grid: the experimental free-grant transaction relies on those tables.
+
+## Existing trust model — follow-up audit
+
+The existing ClientLogin and privileged money RPC authentication paths are **not changed** in this focused patch. For group-only free grants, the operator must confirm their simulator-to-MoneyServer authentication is trustworthy: a viewer session captured from a simulator must not be accepted from an arbitrary public network caller. The legacy SSL common-name field appears in request metadata and is not by itself cryptographic authentication. Such deployment tests are mandatory before enabling free grants on an open grid.
 
 ## Release guidance
 
