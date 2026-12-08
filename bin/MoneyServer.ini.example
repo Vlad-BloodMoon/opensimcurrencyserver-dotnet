@@ -55,15 +55,8 @@ ViewerPurchaseHelpURL = ""
 ; e.g. robust.os_groups_membership (requires SELECT permission for money MySQL user).
 ViewerGroupMembershipTable = "os_groups_membership"
 
-; SECURITY: actual TCP peer IPs of trusted region simulators (comma-separated).
-; Required for privileged XML-RPC operations: ClientLogin, transfers, banker
-; credits, charge payments and session logout. Empty => fail closed.
-; Do not whitelist a public reverse proxy that forwards untrusted requests.
-; Example for a split ROBUST/region grid: "192.0.2.10,192.0.2.11"
-TrustedRegionServerIPs = ""
-
 ; Privileged money mint API is disabled unless explicitly enabled.
-; Requires TrustedRegionServerIPs and BankerAvatar set to a NON-ZERO UUID.
+; Requires BankerAvatar set to a NON-ZERO UUID.
 ; Do not enable for ordinary viewer purchases; it does not verify PayPal.
 AllowBackendBankerCredits = false
 
