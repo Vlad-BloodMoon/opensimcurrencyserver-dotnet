@@ -51,6 +51,10 @@ ViewerGrantDailyLimit = 1000
 ; Optional web help link included in standard Firestorm XML-RPC error fields.
 ViewerPurchaseHelpURL = ""
 
+; Name of membership table, optionally qualified with another MySQL database.
+; e.g. robust.os_groups_membership (requires SELECT permission for money MySQL user).
+ViewerGroupMembershipTable = "os_groups_membership"
+
 ; Legacy CurrencyOnOff=off also disables grants; it does not disable
 ; normal transfers, balances or object purchases.
 ; Group mode requires a NON-ZERO, valid CurrencyGroupID; failure denies access.
