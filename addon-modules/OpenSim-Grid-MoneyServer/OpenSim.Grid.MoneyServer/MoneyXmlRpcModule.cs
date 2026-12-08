@@ -177,6 +177,7 @@ namespace OpenSim.Grid.MoneyServer
         private int m_ViewerGrantDailyLimit = 1000;
         private string m_ViewerPurchaseHelpURL = "";
         private string m_ViewerGroupMembershipTable = "os_groups_membership";
+        private string m_TrustedRegionServerIPs = "";
         private readonly object m_viewerQuoteLock = new object();
         private readonly Dictionary<string, ViewerCurrencyQuote> m_viewerQuotes = new Dictionary<string, ViewerCurrencyQuote>();
 
@@ -337,6 +338,7 @@ namespace OpenSim.Grid.MoneyServer
             m_ViewerGrantDailyLimit = Math.Max(0, m_server_config.GetInt("ViewerGrantDailyLimit", 1000));
             m_ViewerPurchaseHelpURL = m_server_config.GetString("ViewerPurchaseHelpURL", "").Trim();
             m_ViewerGroupMembershipTable = m_server_config.GetString("ViewerGroupMembershipTable", "os_groups_membership").Trim();
+            m_TrustedRegionServerIPs = m_server_config.GetString("TrustedRegionServerIPs", "").Trim();
             if (m_ViewerCurrencyPurchaseMode != "disabled" && m_ViewerCurrencyPurchaseMode != "group" && m_ViewerCurrencyPurchaseMode != "all")
             {
                 m_log.ErrorFormat("[VIEWER CURRENCY]: Unknown mode '{0}'; disabling purchases.", m_ViewerCurrencyPurchaseMode);
@@ -776,6 +778,33 @@ namespace OpenSim.Grid.MoneyServer
         // ##################     Currency Buy     ##################
         #region Currency Buy
 
+
+        // Public viewer currency endpoints and privileged region RPCs share an
+        // HTTP listener, so privileged methods MUST reject unknown callers.
+        // Set TrustedRegionServerIPs explicitly to the real TCP peer IPs of
+        // your simulators. Reverse proxies must enforce separate ACLs.
+        private bool IsTrustedRegionServer(IPEndPoint remoteClient)
+        {
+            if (remoteClient == null || string.IsNullOrWhiteSpace(m_TrustedRegionServerIPs))
+                return false;
+            IPAddress peer = remoteClient.Address;
+            foreach (string token in m_TrustedRegionServerIPs.Split(','))
+            {
+                IPAddress allowed;
+                if (IPAddress.TryParse(token.Trim(), out allowed) && allowed.Equals(peer))
+                    return true;
+            }
+            return false;
+        }
+
+        private XmlRpcResponse RejectUntrustedRegionRpc(string name, IPEndPoint peer)
+        {
+            m_log.WarnFormat("[MONEY RPC SECURITY]: Rejected {0} from untrusted peer {1}",
+                name, peer != null ? peer.Address.ToString() : "<unknown>");
+            return new XmlRpcResponse { Value = new Hashtable {
+                { "success", false }, { "message", "Untrusted MoneyServer region RPC source." }
+            } };
+        }
 
         private static Hashtable ViewerCurrencyDenied(string reason, string url)
         {
@@ -1803,6 +1832,9 @@ namespace OpenSim.Grid.MoneyServer
 
         public XmlRpcResponse handleClientLogin(XmlRpcRequest request, IPEndPoint remoteClient)
         {
+            if (!IsTrustedRegionServer(remoteClient))
+                return RejectUntrustedRegionRpc("handleClientLogin", remoteClient);
+
             m_log.InfoFormat("[MONEY XMLRPC]: handleClientLogin: Start.");
 
             GetSSLCommonName(request);
@@ -2007,6 +2039,9 @@ namespace OpenSim.Grid.MoneyServer
      
         public XmlRpcResponse handleClientLogout(XmlRpcRequest request, IPEndPoint remoteClient)
         {
+            if (!IsTrustedRegionServer(remoteClient))
+                return RejectUntrustedRegionRpc("handleClientLogout", remoteClient);
+
             GetSSLCommonName(request);
 
             Hashtable requestData = (Hashtable)request.Params[0];
@@ -2049,6 +2084,9 @@ namespace OpenSim.Grid.MoneyServer
 
         public XmlRpcResponse handleTransaction(XmlRpcRequest request, IPEndPoint remoteClient)
         {
+            if (!IsTrustedRegionServer(remoteClient))
+                return RejectUntrustedRegionRpc("handleTransaction", remoteClient);
+
             m_log.InfoFormat("[MONEY XMLRPC]: handleTransaction:");
 
             GetSSLCommonName(request);
@@ -2180,6 +2218,9 @@ namespace OpenSim.Grid.MoneyServer
 
         public XmlRpcResponse handleForceTransaction(XmlRpcRequest request, IPEndPoint remoteClient)
         {
+            if (!IsTrustedRegionServer(remoteClient))
+                return RejectUntrustedRegionRpc("handleForceTransaction", remoteClient);
+
             GetSSLCommonName(request);
 
             Hashtable requestData = (Hashtable)request.Params[0];
@@ -2304,6 +2345,9 @@ namespace OpenSim.Grid.MoneyServer
 
         public XmlRpcResponse handleScriptTransaction(XmlRpcRequest request, IPEndPoint remoteClient)
         {
+            if (!IsTrustedRegionServer(remoteClient))
+                return RejectUntrustedRegionRpc("handleScriptTransaction", remoteClient);
+
             m_log.InfoFormat("[MONEY XMLRPC]: handleScriptTransaction:");
 
             GetSSLCommonName(request);
@@ -2437,6 +2481,9 @@ namespace OpenSim.Grid.MoneyServer
 
         public XmlRpcResponse handleAddBankerMoney(XmlRpcRequest request, IPEndPoint remoteClient)
         {
+            if (!IsTrustedRegionServer(remoteClient))
+                return RejectUntrustedRegionRpc("handleAddBankerMoney", remoteClient);
+
             GetSSLCommonName(request);
 
             Hashtable requestData = (Hashtable)request.Params[0];
@@ -2539,6 +2586,9 @@ namespace OpenSim.Grid.MoneyServer
 
         public XmlRpcResponse handlePayMoneyCharge(XmlRpcRequest request, IPEndPoint remoteClient)
         {
+            if (!IsTrustedRegionServer(remoteClient))
+                return RejectUntrustedRegionRpc("handlePayMoneyCharge", remoteClient);
+
             m_log.InfoFormat("[MONEY XMLRPC]: handlePayMoneyCharge now.");
 
             GetSSLCommonName(request);
@@ -2690,6 +2740,9 @@ namespace OpenSim.Grid.MoneyServer
 
         public XmlRpcResponse handleCancelTransfer(XmlRpcRequest request, IPEndPoint remoteClient)
         {
+            if (!IsTrustedRegionServer(remoteClient))
+                return RejectUntrustedRegionRpc("handleCancelTransfer", remoteClient);
+
             GetSSLCommonName(request);
 
             Hashtable requestData = (Hashtable)request.Params[0];
