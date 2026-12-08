@@ -55,14 +55,6 @@ ViewerPurchaseHelpURL = ""
 ; e.g. robust.os_groups_membership (requires SELECT permission for money MySQL user).
 ViewerGroupMembershipTable = "os_groups_membership"
 
-; Privileged money mint API is disabled unless explicitly enabled.
-; Requires BankerAvatar set to a NON-ZERO UUID.
-; Do not enable for ordinary viewer purchases; it does not verify PayPal.
-AllowBackendBankerCredits = false
-
-; Legacy CurrencyOnOff=off also disables grants; it does not disable
-; normal transfers, balances or object purchases.
-; Group mode requires a NON-ZERO, valid CurrencyGroupID; failure denies access.
 ; Restrict currency purchases to specific group members (true/false).
 CurrencyGroupOnly = true
 ; Group ID required for currency purchases (UUID format).
