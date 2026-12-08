@@ -20,6 +20,8 @@ ViewerPurchaseHelpURL = ""
 CurrencyGroupOnly = false
 CurrencyGroupID = "00000000-0000-0000-0000-000000000000"
 ViewerGroupMembershipTable = "os_groups_membership"
+TrustedRegionServerIPs = ""
+AllowBackendBankerCredits = false
 ```
 
 All defaults are fail-closed. Settings require a MoneyServer restart. Existing transfers, balances, object sales and independent web payment gateways do not depend on these viewer-grant switches.
@@ -65,6 +67,31 @@ ViewerGrantDailyLimit = 10
 
 Legacy `CurrencyGroupOnly=true` still enforces a valid group UUID even when the new mode is `all`, so set it to false if you explicitly want universal grants.
 
+## Privileged region XML-RPC security (new)
+
+`MoneyServer` also exposes sensitive operations beyond the viewer:
+`ClientLogin`, `ClientLogout`, `TransferMoney`, `ForceTransferMoney`,
+`PayMoneyCharge`, `AddBankerMoney`, `SendMoney`, `MoveMoney`
+and `CancelTransfer`.
+
+The development branch requires `TrustedRegionServerIPs` to contain
+the **actual TCP source addresses of authorized simulators** for these
+operations. Empty means reject. This is a deliberate break from legacy
+implicit trust: administrators **must** configure these before testing.
+This does not make a public reverse proxy safe; do not allow untrusted
+clients to reach privileged methods by masquerading behind a trusted
+proxy IP. A separate ingress policy or authenticated backend transport
+is still required for such deployments.
+
+`AllowBackendBankerCredits` is false by default. When explicitly true,
+`AddBankerMoney` additionally requires a specific, non-zero
+`BankerAvatar` ID; zero/broad access can no longer mint currency.
+On a failed `PayMoneyCharge` transfer, the old fallback that minted
+extra currency has been removed. Payment failures now fail closed.
+
+Neither a user-supplied SSL "common name" request field nor merely
+knowing an avatar UUID establishes trust.
+
 ## Server-side protections
 
 - Deny everything by default. Unknown mode is disabled; `CurrencyOnOff=off` is an additional deny switch.
@@ -85,6 +112,9 @@ Legacy `CurrencyGroupOnly=true` still enforces a valid group UUID even when the 
 - Check `all` mode with explicit authorization and very low limits; verify cap and one-time quote behavior.
 - Check all operations remain unchanged: refresh balance, avatar-to-avatar transfer, zero-price and paid objects, script payments, HG users.
 - Verify group membership if group tables live in a different database. Use SELECT permission only.
+- Configure `TrustedRegionServerIPs` correctly before connecting a simulator; verify requests from other IPs are refused.
+- Test `ClientLogin`, `TransferMoney`, `PayMoneyCharge`, `AddBankerMoney`, and `ForceTransferMoney` from trusted and untrusted hosts; ensure no default-credit escape.
+- Check every remaining XML-RPC method and money-script handler for privilege and payment bypass; a successful compile is not a security audit.
 - Test the money service's MySQL reconnect, double requests, concurrent quote buys and a restart between quote and purchase.
 - Verify the viewer displays the expected error message/link.
 - Verify independently integrated, payment-verified web credit flows.
