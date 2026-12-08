@@ -6,6 +6,7 @@ on:
     branches:
       - fix/mysql-auto-reconnect
       - security/disable-unpaid-viewer-currency
+      - feature/configurable-viewer-currency-policy
     paths:
       - 'addon-modules/**'
       - '.github/workflows/build-moneyserver.yml'
