@@ -176,6 +176,7 @@ namespace OpenSim.Grid.MoneyServer
         private int m_ViewerGrantMaxAmount = 100;
         private int m_ViewerGrantDailyLimit = 1000;
         private string m_ViewerPurchaseHelpURL = "";
+        private string m_ViewerGroupMembershipTable = "os_groups_membership";
         private readonly object m_viewerQuoteLock = new object();
         private readonly Dictionary<string, ViewerCurrencyQuote> m_viewerQuotes = new Dictionary<string, ViewerCurrencyQuote>();
 
@@ -335,6 +336,7 @@ namespace OpenSim.Grid.MoneyServer
             m_ViewerGrantMaxAmount = Math.Max(0, m_server_config.GetInt("ViewerGrantMaxAmount", 100));
             m_ViewerGrantDailyLimit = Math.Max(0, m_server_config.GetInt("ViewerGrantDailyLimit", 1000));
             m_ViewerPurchaseHelpURL = m_server_config.GetString("ViewerPurchaseHelpURL", "").Trim();
+            m_ViewerGroupMembershipTable = m_server_config.GetString("ViewerGroupMembershipTable", "os_groups_membership").Trim();
             if (m_ViewerCurrencyPurchaseMode != "disabled" && m_ViewerCurrencyPurchaseMode != "group" && m_ViewerCurrencyPurchaseMode != "all")
             {
                 m_log.ErrorFormat("[VIEWER CURRENCY]: Unknown mode '{0}'; disabling purchases.", m_ViewerCurrencyPurchaseMode);
@@ -835,7 +837,7 @@ namespace OpenSim.Grid.MoneyServer
                     reason = "Currency grants require a valid configured group UUID.";
                     return false;
                 }
-                if (!IsUserInGroup(agentId, group.ToString()))
+                if (!IsViewerUserInGroup(agentId, group.ToString()))
                 {
                     reason = "Currency grants are restricted to the configured group.";
                     return false;
@@ -848,6 +850,41 @@ namespace OpenSim.Grid.MoneyServer
             }
             reason = "";
             return true;
+        }
+
+        // Operators may point at a group table in another MySQL database,
+        // e.g. robust.os_groups_membership. Never interpolate unchecked SQL.
+        private bool IsViewerUserInGroup(string agentId, string groupId)
+        {
+            if (string.IsNullOrEmpty(m_ViewerGroupMembershipTable) ||
+                !System.Text.RegularExpressions.Regex.IsMatch(m_ViewerGroupMembershipTable,
+                    @"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)?$"))
+            {
+                m_log.Error("[VIEWER CURRENCY]: Invalid ViewerGroupMembershipTable; group grant denied.");
+                return false;
+            }
+            MySQLSuperManager dbm = null;
+            try
+            {
+                dbm = GetLockedConnection();
+                using (MySqlCommand cmd = new MySqlCommand(
+                    "SELECT COUNT(*) FROM " + m_ViewerGroupMembershipTable +
+                    " WHERE PrincipalID=@agent AND GroupID=@group", dbm.Manager.dbcon))
+                {
+                    cmd.Parameters.AddWithValue("@agent", agentId);
+                    cmd.Parameters.AddWithValue("@group", groupId);
+                    return Convert.ToInt64(cmd.ExecuteScalar()) > 0;
+                }
+            }
+            catch (Exception ex)
+            {
+                m_log.WarnFormat("[VIEWER CURRENCY]: Group membership cannot be verified; grant denied: {0}", ex.Message);
+                return false;
+            }
+            finally
+            {
+                if (dbm != null) dbm.Release();
+            }
         }
 
         private Hashtable ViewerCurrencyRequest(string method, Hashtable parameters)
