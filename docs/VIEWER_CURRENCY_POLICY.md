@@ -20,6 +20,12 @@ ViewerPurchaseHelpURL = ""
 CurrencyGroupOnly = false
 CurrencyGroupID = "00000000-0000-0000-0000-000000000000"
 ViewerGroupMembershipTable = "os_groups_membership"
+ViewerGroupDatabaseEnabled = false
+ViewerGroupDatabaseHost = "localhost"
+ViewerGroupDatabasePort = 3306
+ViewerGroupDatabaseName = "robust"
+ViewerGroupDatabaseUser = "CHANGE_ME_READ_ONLY"
+ViewerGroupDatabasePassword = "CHANGE_ME"
 ```
 
 All defaults are fail-closed. Settings require a MoneyServer restart. Existing transfers, balances, object sales and independent web payment gateways do not depend on these viewer-grant switches.
@@ -43,12 +49,18 @@ ViewerCurrencyPurchaseMode = "group"
 AllowUnverifiedViewerGrants = true
 CurrencyGroupOnly = true
 CurrencyGroupID = "YOUR-NON-ZERO-GROUP-UUID"
-ViewerGroupMembershipTable = "robust.os_groups_membership"
+ViewerGroupDatabaseEnabled = true
+ViewerGroupDatabaseHost = "localhost"
+ViewerGroupDatabasePort = 3306
+ViewerGroupDatabaseName = "robust"
+ViewerGroupDatabaseUser = "CHANGE_ME_READ_ONLY"
+ViewerGroupDatabasePassword = "CHANGE_ME"
+ViewerGroupMembershipTable = "os_groups_membership"
 ViewerGrantMaxAmount = 25
 ViewerGrantDailyLimit = 50
 ```
 
-**These are free grants, not purchases for real money.** Specify the correct group table and ensure the MoneyServer MySQL user has *SELECT* permission on that table. Group membership must be verifiable; absent tables, invalid UUIDs and SQL errors deny grants. A member can intentionally request further grants only up to the configured per-avatar limits. Treat mode `group` as a controlled distribution policy.
+**These are free grants, not purchases for real money.** Provide a **separate MySQL read-only account** with SELECT permission only on the group membership table in the Robust database. The regular MoneyServer account remains untouched. Group membership must be verifiable; absent tables, invalid UUIDs and SQL errors deny grants. A member can intentionally request further grants only up to the configured per-avatar limits. Treat mode `group` as a controlled distribution policy.
 
 ### Option C — free grants to every authenticated avatar
 
@@ -91,7 +103,7 @@ especially for openly connected grids; it is not part of this purchase-policy fi
 - Check group mode: authorized group member receives a free grant within limits; nonmember, bad group ID, bad table, wrong secure session and expired/reused quote do not.
 - Check `all` mode with explicit authorization and very low limits; verify cap and one-time quote behavior.
 - Check all operations remain unchanged: refresh balance, avatar-to-avatar transfer, zero-price and paid objects, script payments, HG users.
-- Verify group membership if group tables live in a different database. Use SELECT permission only.
+- Verify the separate read-only Robust group connection, including wrong password, missing table, absent group membership, and a different database host. Neither the money DB login nor regular transfers should be affected.
 - Check every remaining XML-RPC method and money-script handler for privilege and payment bypass; a successful compile is not a security audit.
 - Test the money service's MySQL reconnect, double requests, concurrent quote buys and a restart between quote and purchase.
 - Verify the viewer displays the expected error message/link.
@@ -105,3 +117,18 @@ The existing ClientLogin and privileged money RPC authentication paths are **not
 ## Release guidance
 
 Do not replace production v1.0.1 with this development build until the above checks pass. No simulator DLL update is expected for the purchase policy alone. Publish a new version only after validation on both server configuration modes. Real-money in-viewer checkout requires a separate server-side payment authorization integration and is **not implemented** by this branch.
+
+## Group database deployment / Configuration de la base des groupes
+
+**EN:** The optional `ViewerGroupDatabaseEnabled=true` creates a completely separate MySQL connection **only** for membership queries. A dedicated user needs `SELECT` on the single configured group-membership table. If disabled, misconfigured, or unreachable, group grants are rejected, but normal MoneyServer operations remain unchanged. The table setting takes an unqualified table name such as `os_groups_membership` and is strictly validated.
+
+**FR :** L’option facultative `ViewerGroupDatabaseEnabled=true` ouvre une connexion MySQL **distincte**, utilisée uniquement pour vérifier l’appartenance au groupe. Créez un utilisateur dédié avec le seul droit `SELECT` sur la table des membres. Si la connexion est désactivée, indisponible ou mal configurée, les crédits de groupe sont refusés ; les opérations monétaires habituelles ne changent pas. `ViewerGroupMembershipTable` contient uniquement le nom de la table, par exemple `os_groups_membership`.
+
+Example (run as an authorized MySQL administrator, then replace the password with a private strong secret):
+
+```sql
+CREATE USER 'money_group_reader'@'localhost' IDENTIFIED BY 'REPLACE_WITH_STRONG_SECRET';
+GRANT SELECT ON robust.os_groups_membership TO 'money_group_reader'@'localhost';
+```
+
+For remote MySQL, replace `localhost` with the actual connecting host in the SQL user definition, configure TLS/firewall access as appropriate, and use that read-only account in `MoneyServer.ini`.
