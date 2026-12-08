@@ -71,12 +71,12 @@ AllowBackendBankerCredits = false
 ; normal transfers, balances or object purchases.
 ; Group mode requires a NON-ZERO, valid CurrencyGroupID; failure denies access.
 ; Restrict currency purchases to specific group members (true/false).
-CurrencyGroupOnly = true;
+CurrencyGroupOnly = true
 ; Group ID required for currency purchases (UUID format).
-CurrencyGroupID = "00000000-0000-0000-0000-000000000000";
+CurrencyGroupID = "00000000-0000-0000-0000-000000000000"
 
 ; Require email verification for currency purchases (true/false).
-UserMailLock = true;
+UserMailLock = true
 
 ; Enable transactions with a 0 amount (default: false).
 EnableAmountZero = true
