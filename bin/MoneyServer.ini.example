@@ -32,6 +32,28 @@ MoneyServerIPaddress = "http://GridServerAdress.org:8008"
 ; Default starting balance for new users.
 DefaultBalance = "1000"
 
+; VIEWER PURCHASE POLICY (separate from transfers, object sales and balances)
+; disabled = no in-viewer currency allocation (safe default).
+; group    = allow explicitly authorized FREE currency grants to one group.
+; all      = allow FREE grants to any authenticated local avatar.
+; IMPORTANT: group and all DO NOT process real-money payments.
+; Payment-based sales must use a separate, payment-verified gateway.
+ViewerCurrencyPurchaseMode = "disabled"
+
+; Second explicit opt-in required before a FREE viewer grant can ever credit.
+; Never enable on a grid selling currency for real money.
+AllowUnverifiedViewerGrants = false
+
+; Per-avatar transaction and daily limits for explicitly enabled free grants.
+ViewerGrantMaxAmount = 100
+ViewerGrantDailyLimit = 1000
+
+; Optional web help link included in standard Firestorm XML-RPC error fields.
+ViewerPurchaseHelpURL = ""
+
+; Legacy CurrencyOnOff=off also disables grants; it does not disable
+; normal transfers, balances or object purchases.
+; Group mode requires a NON-ZERO, valid CurrencyGroupID; failure denies access.
 ; Restrict currency purchases to specific group members (true/false).
 CurrencyGroupOnly = true;
 ; Group ID required for currency purchases (UUID format).
