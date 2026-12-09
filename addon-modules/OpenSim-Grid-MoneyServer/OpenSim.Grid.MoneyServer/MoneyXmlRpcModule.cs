@@ -804,6 +804,27 @@ namespace OpenSim.Grid.MoneyServer
             };
         }
 
+        // Build the checkout link from the avatar UUID supplied by the viewer.
+        // Do not trust or pass through arbitrary agentId text in a redirect URL.
+        private string ViewerPurchaseUrlForAgent(string agentId)
+        {
+            string url = m_ViewerPurchaseHelpURL ?? "";
+            Guid parsedAgent;
+            if (string.IsNullOrWhiteSpace(url) || !Guid.TryParse(agentId, out parsedAgent) ||
+                parsedAgent == Guid.Empty)
+                return url;
+
+            // Explicit placeholder permits operators to position the UUID anywhere
+            // in the configured URL, while plain URLs get a standard uuid query key.
+            string uuid = parsedAgent.ToString("D");
+            if (url.IndexOf("{uuid}", StringComparison.OrdinalIgnoreCase) >= 0)
+                return System.Text.RegularExpressions.Regex.Replace(
+                    url, @"\{uuid\}", uuid, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+            string separator = url.Contains("?") ? "&" : "?";
+            return url + separator + "uuid=" + uuid;
+        }
+
         // Every purchase entry point uses this common, fail-closed authorization.
         // "group" and "all" are explicitly FREE GRANTS, not paid checkout modes.
         private bool IsViewerGrantEligible(string agentId, string secureSessionId, int amount, out string reason)
@@ -933,14 +954,15 @@ namespace OpenSim.Grid.MoneyServer
                 return ViewerCurrencyDenied("Missing currency request data.", m_ViewerPurchaseHelpURL);
             string agentId = Convert.ToString(parameters["agentId"]) ?? "";
             string session = Convert.ToString(parameters["secureSessionId"]) ?? "";
+            string purchaseUrl = ViewerPurchaseUrlForAgent(agentId);
             int amount;
             if (!int.TryParse(Convert.ToString(parameters["currencyBuy"]), out amount))
-                return ViewerCurrencyDenied("Invalid currency amount.", m_ViewerPurchaseHelpURL);
+                return ViewerCurrencyDenied("Invalid currency amount.", purchaseUrl);
             string reason;
             if (!IsViewerGrantEligible(agentId, session, amount, out reason))
             {
                 m_log.WarnFormat("[VIEWER CURRENCY]: Denied method={0}, agent={1}, reason={2}", method, agentId, reason);
-                return ViewerCurrencyDenied(reason, m_ViewerPurchaseHelpURL);
+                return ViewerCurrencyDenied(reason, purchaseUrl);
             }
 
             if (method == "getCurrencyQuote")
@@ -965,23 +987,23 @@ namespace OpenSim.Grid.MoneyServer
             }
 
             if (method != "buyCurrency")
-                return ViewerCurrencyDenied("Unknown currency operation.", m_ViewerPurchaseHelpURL);
+                return ViewerCurrencyDenied("Unknown currency operation.", purchaseUrl);
 
             string confirm = Convert.ToString(parameters["confirm"]) ?? "";
             lock (m_viewerQuoteLock)
             {
                 ViewerCurrencyQuote quote;
                 if (string.IsNullOrEmpty(confirm) || !m_viewerQuotes.TryGetValue(confirm, out quote))
-                    return ViewerCurrencyDenied("Currency quote missing or already used. Request a new quote.", m_ViewerPurchaseHelpURL);
+                    return ViewerCurrencyDenied("Currency quote missing or already used. Request a new quote.", purchaseUrl);
                 // Consume before executing the grant to prevent replay and concurrent credits.
                 m_viewerQuotes.Remove(confirm);
                 if (quote.ExpiresUtc <= DateTime.UtcNow ||
                     quote.AgentId != agentId || quote.SecureSessionId != session || quote.Amount != amount)
-                    return ViewerCurrencyDenied("Currency quote expired or did not match the purchase.", m_ViewerPurchaseHelpURL);
+                    return ViewerCurrencyDenied("Currency quote expired or did not match the purchase.", purchaseUrl);
             }
 
             if (!GrantViewerCurrencyAtomically(agentId, amount, confirm, out reason))
-                return ViewerCurrencyDenied(reason, m_ViewerPurchaseHelpURL);
+                return ViewerCurrencyDenied(reason, purchaseUrl);
 
             UpdateBalance(agentId, "Currency grant received.");
             m_log.InfoFormat("[VIEWER CURRENCY]: Authorized FREE grant: {0} units to {1}", amount, agentId);
