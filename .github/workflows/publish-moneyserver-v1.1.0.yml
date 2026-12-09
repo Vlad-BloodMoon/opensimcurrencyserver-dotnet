@@ -1,0 +1,144 @@
+name: Publish MoneyServer v1.1.0 configurable viewer currency
+on:
+  push:
+    branches:
+      - feature/configurable-viewer-currency-policy
+    paths:
+      - '.github/workflows/publish-moneyserver-v1.1.0.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout MoneyServer source
+        uses: actions/checkout@v4
+        with:
+          path: money-source
+
+      - name: Checkout compatible OpenSimulator
+        uses: actions/checkout@v4
+        with:
+          repository: Vlad-BloodMoon/opensim
+          ref: release/bloodmoon-webrtc.3
+          path: opensim
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgdiplus libc6-dev zip
+
+      - name: Compile compatible modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p opensim/addon-modules
+          cp -a money-source/addon-modules/. opensim/addon-modules/
+          cd opensim
+          bash ./runprebuild.sh
+          dotnet build --configuration Release OpenSim.sln
+
+      - name: Package server, region and source archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/server dist/regions dist/source dist/docs releases
+          cp opensim/bin/MoneyServer.dll dist/server/
+          cp opensim/bin/OpenSim.Data.MySQL.MySQLMoneyDataWrapper.dll dist/server/
+          cp opensim/bin/OpenSim.Modules.Currency.dll dist/regions/
+          cp money-source/bin/MoneyServer.ini.example dist/server/
+          cp money-source/bin/MoneyServer.dll.config dist/server/
+          cp money-source/README.md dist/README.md
+          cp money-source/docs/REGION_INSTALLATION.md dist/docs/
+          cp money-source/docs/VIEWER_CURRENCY_POLICY.md dist/docs/
+          cp -a money-source/addon-modules/. dist/source/
+          cat > dist/INSTALLATION.txt <<'EOF'
+          BloodMoon MoneyServer v1.1.0 (.NET 8) — configurable free viewer currency
+          
+          FOR AN EXISTING COMPATIBLE INSTALLATION:
+          1. Back up the currency database, MoneyServer.dll and MoneyServer.ini.
+          2. Stop MoneyServer and replace ONLY MoneyServer.dll.
+          3. Preserve existing money wrapper and region DLLs if compatible.
+          4. Add viewer policy options to your own MoneyServer.ini; see README.md.
+          5. Restart; check balance, transfers, object purchases and Firestorm URL.
+          
+          FOR A NEW INSTALLATION:
+          Use the example MoneyServer.ini, fill ALL required database, network and
+          security settings. Copy server and region DLLs only for matching builds.
+          The archives are modules for a compatible OpenSimulator installation,
+          not a standalone distribution.
+          
+          'group' and 'all' modes issue FREE virtual currency without payment proof.
+          For paid currency use a separate payment-verified system and disabled mode.
+          EOF
+          cp dist/INSTALLATION.txt dist/server/
+          cp dist/INSTALLATION.txt dist/regions/
+          cp dist/README.md dist/server/
+          cp dist/docs/REGION_INSTALLATION.md dist/regions/
+          (cd dist/server && zip -q -r ../../releases/MoneyServer-1.1.0-Server.zip .)
+          (cd dist/regions && zip -q -r ../../releases/MoneyServer-1.1.0-Regions.zip .)
+          (cd dist/source && zip -q -r ../../releases/MoneyServer-1.1.0-SourceModules.zip .)
+          (cd dist && zip -q -r ../releases/MoneyServer-1.1.0-Complete.zip server regions docs README.md INSTALLATION.txt)
+          (cd releases && sha256sum *.zip > SHA256SUMS.txt)
+          ls -lh releases
+
+      - name: Publish new release first
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view v1.1.0 >/dev/null 2>&1; then
+            echo "v1.1.0 already exists; refusing to overwrite"
+            exit 1
+          fi
+          cat > release-notes.md <<'EOF'
+          ## MoneyServer v1.1.0 — configurable viewer currency policies
+          
+          This release supersedes the emergency v1.0.1 viewer-purchase security hotfix.
+          Built for BloodMoon OpenSimulator 0.9.3.1 (.NET 8).
+          
+          - `disabled`: refuse unverified currency creation in Firestorm; use a payment-verified external site or a help page.
+          - `all`: opt-in **FREE** virtual currency for eligible authenticated avatars, with per-request and per-avatar daily limits.
+          - `group`: opt-in **FREE** currency restricted to members of a configured OpenSim group, verified through a separate read-only Robust database connection.
+          - Firestorm refusal URL is configurable to **any webpage** and includes the requesting avatar UUID as `?uuid=` (or `&uuid=`). Optional `{uuid}` placeholder.
+          - Includes v1.0.0 MySQL reconnect/session recovery improvements; normal balance, transfers and object sales remain enabled.
+          
+          **WARNING:** `all` and `group` do not verify payment: do not use them to sell currency. A URL's avatar UUID does NOT authenticate its visitor. If you sell currency, payment validation must occur server-side.
+          
+          ### Upgrading an existing compatible server
+          Back up the money database, MoneyServer.dll and MoneyServer.ini. Stop MoneyServer; replace **only MoneyServer.dll**. Edit your own INI rather than overwriting it. Restart and verify money operations.
+          
+          ### Downloads
+          - **Server** — server DLLs, bilingual commented INI and installation guide.
+          - **Regions** — compatible region module for new installations (no required region DLL update solely for this server-side viewer policy).
+          - **Complete** — server, regions, README and docs.
+          - **SourceModules** — corresponding source code.
+          - **SHA256SUMS.txt** — archive integrity hashes.
+          
+          Tested on BloodMoon production: group member allowed, avatar outside group denied, redirect with the correct requesting avatar UUID. Other grids should independently verify their own settings and integrations.
+          
+          Read README.md and MoneyServer.ini.example before enabling free grants.
+          EOF
+          gh release create v1.1.0 releases/*             --target "$GITHUB_SHA"             --title "BloodMoon MoneyServer v1.1.0 — Viewer currency policy & roleplay grants"             --notes-file release-notes.md             --latest
+
+      - name: Retire superseded emergency v1.0.1 release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release view v1.1.0 >/dev/null
+          if gh release view v1.0.1 >/dev/null 2>&1; then
+            gh release delete v1.0.1 --yes
+            echo 'Superseded release v1.0.1 deleted; original v1.0.0 preserved.'
+          fi
