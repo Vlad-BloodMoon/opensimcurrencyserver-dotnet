@@ -88,6 +88,21 @@ ViewerPurchaseHelpURL = "https://example.invalid/grid/currency"
 
 **SECURITY / SÉCURITÉ :** The URL parameter is a convenience, **not an identity check or payment proof**. Web terminals must authenticate the user and verify payments server-side before credits. / Le paramètre URL facilite la navigation, mais **ne prouve ni l'identité ni un paiement**. Les sites doivent authentifier leurs utilisateurs et vérifier les paiements côté serveur.
 
+## Free grant confirmation / Confirmation des crédits gratuits
+
+**EN:** The short notification sent via region `UpdateBalance` after a successful free viewer grant is configurable. This does **not** replace Firestorm's separate, built-in payment confirmation dialog. Any URL shown in the notification may appear as plain text, depending on the viewer.
+
+**FR :** La petite notification envoyée par `UpdateBalance` après un crédit gratuit réussi est personnalisable. Cela ne remplace **pas** la grande fenêtre de confirmation de paiement intégrée à Firestorm. Selon le viewer, l'URL de l'historique peut s'afficher en texte brut et ne pas être cliquable.
+
+```ini
+ViewerGrantSuccessMessage = "Vous avez reçu {amount} BM$. Vos transactions : {url}"
+ViewerGrantHistoryURL = "https://example.invalid/transactions/transactions_user.php"
+```
+
+**EN:** `{amount}` inserts the granted amount, `{uuid}` the avatar UUID, and `{url}` the configured history URL with `?uuid=` automatically appended (or `&uuid=`). The history URL can also contain `{uuid}` explicitly. Set the history URL to an empty string if no site exists. Do not treat the URL UUID as authentication.
+
+**FR :** `{amount}` représente le montant reçu, `{uuid}` l'UUID de l'avatar, et `{url}` le lien historique complété automatiquement par `?uuid=` (ou `&uuid=`). L'adresse peut également contenir directement `{uuid}`. Laissez l'adresse vide si vous ne disposez pas de page d'historique. Le paramètre UUID ne remplace pas une authentification.
+
 ## Configuration reference / Référence de configuration
 
 See the [complete bilingual annotated INI example](bin/MoneyServer.ini.example). It contains parameters needed for the money database, network, grants, group access, Hypergrid, script transfers and notifications, without obsolete duplicate purchase switches in the beginner-facing settings.
