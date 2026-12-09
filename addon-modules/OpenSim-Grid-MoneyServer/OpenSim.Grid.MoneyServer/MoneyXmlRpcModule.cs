@@ -176,6 +176,8 @@ namespace OpenSim.Grid.MoneyServer
         private int m_ViewerGrantMaxAmount = 100;
         private int m_ViewerGrantDailyLimit = 1000;
         private string m_ViewerPurchaseHelpURL = "";
+        private string m_ViewerGrantSuccessMessage = "Currency grant received.";
+        private string m_ViewerGrantHistoryURL = "";
         private string m_ViewerGroupMembershipTable = "os_groups_membership";
         // Optional isolated, read-only MySQL connection to the grid group database.
         // Never reuse the money DB's credentials for the group lookup.
@@ -345,6 +347,8 @@ namespace OpenSim.Grid.MoneyServer
             m_ViewerGrantMaxAmount = Math.Max(0, m_server_config.GetInt("ViewerGrantMaxAmount", 100));
             m_ViewerGrantDailyLimit = Math.Max(0, m_server_config.GetInt("ViewerGrantDailyLimit", 1000));
             m_ViewerPurchaseHelpURL = m_server_config.GetString("ViewerPurchaseHelpURL", "").Trim();
+            m_ViewerGrantSuccessMessage = m_server_config.GetString("ViewerGrantSuccessMessage", "Currency grant received.");
+            m_ViewerGrantHistoryURL = m_server_config.GetString("ViewerGrantHistoryURL", "").Trim();
             m_ViewerGroupMembershipTable = m_server_config.GetString("ViewerGroupMembershipTable", "os_groups_membership").Trim();
             m_ViewerGroupDatabaseEnabled = m_server_config.GetBoolean("ViewerGroupDatabaseEnabled", false);
             m_ViewerGroupDatabaseHost = m_server_config.GetString("ViewerGroupDatabaseHost", "").Trim();
@@ -825,6 +829,31 @@ namespace OpenSim.Grid.MoneyServer
             return url + separator + "uuid=" + uuid;
         }
 
+        // Viewer grant notification is sent through the existing region UpdateBalance
+        // message, not through the viewer's built-in payment confirmation dialog.
+        // No HTML formatting or clickable-link support is guaranteed by viewers.
+        private string ViewerGrantNotification(string agentId, int amount)
+        {
+            string message = m_ViewerGrantSuccessMessage ?? "";
+            string historyUrl = BuildAvatarLink(m_ViewerGrantHistoryURL, agentId);
+            return message.Replace("{amount}", amount.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                          .Replace("{uuid}", agentId)
+                          .Replace("{url}", historyUrl);
+        }
+
+        private static string BuildAvatarLink(string configuredUrl, string agentId)
+        {
+            string url = configuredUrl ?? "";
+            Guid uuid;
+            if (string.IsNullOrWhiteSpace(url) || !Guid.TryParse(agentId, out uuid) || uuid == Guid.Empty)
+                return "";
+            string value = uuid.ToString("D");
+            if (url.IndexOf("{uuid}", StringComparison.OrdinalIgnoreCase) >= 0)
+                return System.Text.RegularExpressions.Regex.Replace(
+                    url, @"\{uuid\}", value, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            return url + (url.Contains("?") ? "&" : "?") + "uuid=" + value;
+        }
+
         // Every purchase entry point uses this common, fail-closed authorization.
         // "group" and "all" are explicitly FREE GRANTS, not paid checkout modes.
         private bool IsViewerGrantEligible(string agentId, string secureSessionId, int amount, out string reason)
@@ -1005,7 +1034,7 @@ namespace OpenSim.Grid.MoneyServer
             if (!GrantViewerCurrencyAtomically(agentId, amount, confirm, out reason))
                 return ViewerCurrencyDenied(reason, purchaseUrl);
 
-            UpdateBalance(agentId, "Currency grant received.");
+            UpdateBalance(agentId, ViewerGrantNotification(agentId, amount));
             m_log.InfoFormat("[VIEWER CURRENCY]: Authorized FREE grant: {0} units to {1}", amount, agentId);
             return new Hashtable { { "success", true } };
         }
