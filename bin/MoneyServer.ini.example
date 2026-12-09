@@ -3,8 +3,6 @@
 ; FR: EXEMPLE UNIQUEMENT. Copiez vers MoneyServer.ini et adaptez les valeurs à votre grille.
 ; EN: Never publish passwords, real access keys, or production database credentials.
 ; FR: Ne publiez jamais de mots de passe, de clés réelles ni d'identifiants de production.
-; EN: The viewer purchase modes below are DEVELOPMENT features, not a released version.
-; FR: Les modes d'achat du viewer ci-dessous sont EN DÉVELOPPEMENT, pas encore publiés.
 
 [Startup]
 ; EN: PID file path used to identify the running MoneyServer process.
@@ -49,8 +47,8 @@ MaxConnection = "30"
 ; FR: Port HTTP de MoneyServer. Il doit correspondre à la configuration OpenSimulator.
 ServerPort = "8008"
 
-; EN: Legacy money-purchase switch (on/off). "on" alone does NOT authorize viewer grants.
-; FR: Interrupteur historique d'achat (on/off). "on" seul N'AUTORISE PAS les crédits du viewer.
+; EN: Keep "on" to allow viewer free grants in group/all mode; "off" blocks them.
+; FR: Laissez "on" pour permettre les crédits gratuits group/all ; "off" les bloque.
 CurrencyOnOff = "on"
 
 ; EN: Maximum permitted account balance, in grid currency units.
@@ -90,9 +88,15 @@ ViewerGrantMaxAmount = "100"
 ; FR: Maximum de crédits gratuits par avatar et par jour UTC (si activé).
 ViewerGrantDailyLimit = "1000"
 
-; EN: Optional help/purchase URL shown in Firestorm XML-RPC error information.
-; FR: Adresse d'aide/achat facultative fournie dans l'erreur XML-RPC de Firestorm.
-ViewerPurchaseHelpURL = "https://example.invalid/buy-currency"
+; EN: Optional redirect when Firestorm refuses a currency request; may be ANY URL (FAQ, roleplay rules, donation page, shop).
+; FR: Redirection facultative après un refus dans Firestorm ; N'IMPORTE QUELLE adresse (FAQ, règles RP, dons, boutique).
+; EN: If an avatar UUID is available, the server appends ?uuid=<avatar UUID> (or &uuid= if needed).
+; FR: Si l'UUID est connu, le serveur ajoute ?uuid=<UUID avatar> (ou &uuid= si nécessaire).
+; EN: A {uuid} placeholder can be used to choose the UUID's position in the URL.
+; FR: La variable {uuid} permet de choisir l'emplacement de l'UUID dans l'URL.
+; EN: The redirect is NOT an authentication or proof of payment. Validate identity server-side.
+; FR: Cette URL N'EST PAS une authentification ni une preuve de paiement ; vérifiez l'identité côté site.
+ViewerPurchaseHelpURL = "https://example.invalid/currency-help"
 
 ; EN: OPTIONAL separate MySQL access to the Robust group membership database.
 ; FR: Connexion MySQL SÉPARÉE et FACULTATIVE à la base des groupes de Robust.
@@ -128,12 +132,8 @@ ViewerGroupDatabasePassword = "CHANGE_ME"
 ; FR: Indiquez uniquement la table, pas "base.table".
 ViewerGroupMembershipTable = "os_groups_membership"
 
-; EN: Legacy extra group restriction. true additionally restricts even mode "all".
-; FR: Restriction de groupe historique. true restreint aussi le mode "all".
-CurrencyGroupOnly = "false"
-
-; EN: UUID of the authorized group. A valid NON-ZERO UUID is REQUIRED in "group" mode.
-; FR: UUID du groupe autorisé. Un UUID valide NON NUL est OBLIGATOIRE en mode "group".
+; EN: Required ONLY in group mode. Must be the actual non-zero UUID of an OpenSim group.
+; FR: Requis UNIQUEMENT pour group. UUID réel non nul d'un groupe OpenSim.
 ; EN: Replace this placeholder with a real group UUID before enabling group grants.
 ; FR: Remplacez cette valeur par le véritable UUID du groupe avant l'activation.
 CurrencyGroupID = "00000000-0000-0000-0000-000000000000"
@@ -145,10 +145,6 @@ UserMailLock = "false"
 ; EN: Allow zero-value transactions (important for free object purchases).
 ; FR: Autorise les transactions à 0 (important pour les achats d'objets gratuits).
 EnableAmountZero = "true"
-
-; EN: Legacy currency cost calculation factor; it does not prove that payment occurred.
-; FR: Coefficient historique de calcul ; il ne constitue PAS une preuve de paiement.
-CalculateCurrency = "10"
 
 ; EN: UUID of the banker avatar used by banker operations, not the public viewer.
 ; FR: UUID de l'avatar banquier, utilisé par les opérations bancaires, pas par le viewer public.
@@ -164,8 +160,8 @@ EnableForceTransfer = "false"
 ; FR: Autorise les transferts déclenchés par scripts ; à activer seulement si utile.
 EnableScriptSendMoney = "false"
 
-; EN: Starting balance for Hypergrid avatars (only where that feature is enabled).
-; FR: Solde initial des avatars Hypergrid (si cette fonction est activée).
+; EN: Initial Hypergrid avatar balance when HG access is enabled.
+; FR: Solde initial des avatars Hypergrid quand l'accès HG est activé.
 HGAvatarDefaultBalance = "25"
 
 ; EN: Starting balance for guest avatars (if supported and enabled).
@@ -221,7 +217,7 @@ BalanceMessageRcvLandSale = ""
 ; EN: Notification of money received from an object. / FR: Monnaie reçue d'un objet.
 BalanceMessageGetMoney = "Got the Money L${0} from {1}."
 
-; EN: Legacy message when buying currency. / FR: Message historique d'achat de monnaie.
+; EN: Message displayed after a currency grant. / FR: Message affiché après un crédit de monnaie.
 BalanceMessageBuyMoney = "Bought the Money L${0}."
 
 ; EN: Notification of a reverted transfer. / FR: Notification d'une transaction annulée.
