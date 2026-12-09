@@ -98,6 +98,23 @@ ViewerGrantDailyLimit = "1000"
 ; FR: Cette URL N'EST PAS une authentification ni une preuve de paiement ; vérifiez l'identité côté site.
 ViewerPurchaseHelpURL = "https://example.invalid/currency-help"
 
+; EN: Success notification displayed by Firestorm after an authorized FREE viewer grant.
+; FR: Notification affichée par Firestorm après une distribution GRATUITE autorisée.
+; EN: Tokens: {amount} = credited units; {uuid} = avatar UUID; {url} = per-avatar history URL.
+; FR: Variables : {amount} = somme créditée ; {uuid} = UUID avatar ; {url} = lien personnel vers l'historique.
+; EN: This does NOT replace Firestorm's separate built-in payment confirmation dialog.
+; FR: Ne remplace PAS la fenêtre de confirmation de paiement propre à Firestorm.
+; EN: A link in the message may be plain text, depending on the viewer.
+; FR: Le lien peut rester du texte brut suivant le viewer.
+ViewerGrantSuccessMessage = "You received {amount} currency units. Transactions: {url}"
+
+; EN: Optional history page. {uuid} may appear anywhere; otherwise ?uuid= is appended.
+; FR: Page d'historique facultative. {uuid} à l'endroit voulu, sinon ajout automatique de ?uuid=.
+; EN: Leave empty to disable history links. A UUID in the URL is not authentication.
+; FR: Laisser vide pour ne pas afficher de lien. Un UUID dans l'URL ne prouve pas l'identité.
+ViewerGrantHistoryURL = "https://example.invalid/transactions"
+
+
 ; EN: OPTIONAL separate MySQL access to the Robust group membership database.
 ; FR: Connexion MySQL SÉPARÉE et FACULTATIVE à la base des groupes de Robust.
 ; EN: Used ONLY in viewer group mode. No change to the [MySql] money connection.
