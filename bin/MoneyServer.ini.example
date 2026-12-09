@@ -1,104 +1,264 @@
+; MoneyServer.ini.example — OpenSimulator MoneyServer (.NET 8)
+; EN: EXAMPLE ONLY. Copy to MoneyServer.ini and adapt all values to your grid.
+; FR: EXEMPLE UNIQUEMENT. Copiez vers MoneyServer.ini et adaptez les valeurs à votre grille.
+; EN: Never publish passwords, real access keys, or production database credentials.
+; FR: Ne publiez jamais de mots de passe, de clés réelles ni d'identifiants de production.
+
 [Startup]
-; Path to create the PID file for identifying the process.
-PIDFile = "/tmp/MoneyServer.exe.pid"
+; EN: PID file path used to identify the running MoneyServer process.
+; FR: Chemin du fichier PID permettant d'identifier le processus MoneyServer.
+PIDFile = "/tmp/money.pid"
 
 [MySql]
-; MySQL database connection settings:
+; EN: MySQL hostname or address. Use localhost if MySQL is on the same host.
+; FR: Nom ou adresse du serveur MySQL. Utilisez localhost si MySQL est local.
 hostname = "localhost"
-database = "robust"
-username = "User"
-password = "UserPasswd"
+
+; EN: MoneyServer database name (adapt to your own installation).
+; FR: Nom de la base utilisée par MoneyServer (à adapter à votre installation).
+database = "currency"
+
+; EN: Database user with the necessary rights.
+; FR: Utilisateur MySQL disposant des droits nécessaires.
+username = "CHANGE_ME"
+
+; EN: Database password. Use a private, strong value, never a published example.
+; FR: Mot de passe MySQL. Utilisez une valeur forte et privée, jamais publiée.
+password = "CHANGE_ME"
+
+; EN: Enable MySQL connection pooling (recommended for the reconnect-enabled build).
+; FR: Active le pool de connexions MySQL (recommandé pour notre version avec reconnexion).
 pooling = "true"
+
+; EN: MySQL listening port (usually 3306).
+; FR: Port d'écoute de MySQL (habituellement 3306).
 port = "3306"
-MaxConnection = "25"
+
+; EN: Maximum size of the MySQL connection pool.
+; FR: Nombre maximal de connexions dans le pool MySQL.
+MaxConnection = "30"
+
+; EN: Optional lifetime of pooled connections in seconds, if supported by your provider.
+; FR: Durée de vie facultative des connexions du pool, en secondes, si prise en charge.
+;ConnectionLifetime = "60"
 
 [MoneyServer]
-; Port number for the MoneyServer.
+; EN: HTTP port used by MoneyServer. Ensure it matches your OpenSimulator configuration.
+; FR: Port HTTP de MoneyServer. Il doit correspondre à la configuration OpenSimulator.
 ServerPort = "8008"
 
-; Json API zugang
-ApiKey = Userpassword
-AllowedUser = User
-
-; Enable or disable the currency system (on/off).
+; EN: Keep "on" to allow viewer free grants in group/all mode; "off" blocks them.
+; FR: Laissez "on" pour permettre les crédits gratuits group/all ; "off" les bloque.
 CurrencyOnOff = "on"
 
-; Maximum currency allowed for any user.
-CurrencyMaximum = "20000"
+; EN: Maximum permitted account balance, in grid currency units.
+; FR: Solde maximal autorisé pour un avatar, exprimé dans la monnaie de la grille.
+CurrencyMaximum = "200000"
 
-; URL or IP address of the MoneyServer.
-MoneyServerIPaddress = "http://GridServerAdress.org:8008"
+; EN: MoneyServer's reachable URL; replace with your own host and port.
+; FR: Adresse accessible de MoneyServer ; remplacez par votre hôte et votre port.
+MoneyServerIPaddress = "http://money.example.invalid:8008"
 
-; Default starting balance for new users.
-DefaultBalance = "1000"
+; EN: Initial balance for a newly created local currency account.
+; FR: Solde initial attribué lors de la création d'un compte monétaire local.
+DefaultBalance = "60"
 
-; Restrict currency purchases to specific group members (true/false).
-CurrencyGroupOnly = true;
-; Group ID required for currency purchases (UUID format).
-CurrencyGroupID = "00000000-0000-0000-0000-000000000000";
+; --- VIEWER CURRENCY POLICY / POLITIQUE D'ACQUISITION DE MONNAIE DANS LE VIEWER ---
+; EN: This controls only currency requests initiated from the viewer, not normal transfers.
+; FR: Ces options concernent uniquement les demandes depuis le viewer, pas les transferts.
+; EN: disabled = block viewer purchases (recommended for grids selling currency on a website).
+; FR: disabled = bloque les achats dans le viewer (recommandé si vente sur un site web).
+; EN: group = FREE grants for verified members of the configured group, with explicit opt-in.
+; FR: group = crédits GRATUITS pour les membres vérifiés du groupe, sur activation explicite.
+; EN: all = FREE grants for authenticated avatars, with explicit opt-in.
+; FR: all = crédits GRATUITS pour les avatars authentifiés, sur activation explicite.
+; EN: group/all do not verify real-money payment; never use them as a paid checkout.
+; FR: group/all ne vérifient aucun paiement réel ; ne les utilisez pas pour vendre des crédits.
+ViewerCurrencyPurchaseMode = "disabled"
 
-; Require email verification for currency purchases (true/false).
-UserMailLock = true;
+; EN: Second, mandatory opt-in for free viewer grants; false is the safe default.
+; FR: Seconde autorisation obligatoire pour les crédits gratuits ; false est le défaut sûr.
+AllowUnverifiedViewerGrants = "false"
 
-; Enable transactions with a 0 amount (default: false).
-EnableAmountZero = true
+; EN: Maximum free grant in a single viewer request (when grants are explicitly enabled).
+; FR: Montant maximal d'un crédit gratuit par demande (si distribution activée).
+ViewerGrantMaxAmount = "100"
 
-; Cost multiplier for each unit of currency.
-CalculateCurrency = 10
+; EN: Maximum free grants received by one avatar per UTC day (if enabled).
+; FR: Maximum de crédits gratuits par avatar et par jour UTC (si activé).
+ViewerGrantDailyLimit = "1000"
 
-; UUID of the avatar designated as the banker. 
-; Use "00000000-0000-0000-0000-000000000000" to allow all avatars, or leave blank to disable.
+; EN: Optional redirect when Firestorm refuses a currency request; may be ANY URL (FAQ, roleplay rules, donation page, shop).
+; FR: Redirection facultative après un refus dans Firestorm ; N'IMPORTE QUELLE adresse (FAQ, règles RP, dons, boutique).
+; EN: If an avatar UUID is available, the server appends ?uuid=<avatar UUID> (or &uuid= if needed).
+; FR: Si l'UUID est connu, le serveur ajoute ?uuid=<UUID avatar> (ou &uuid= si nécessaire).
+; EN: A {uuid} placeholder can be used to choose the UUID's position in the URL.
+; FR: La variable {uuid} permet de choisir l'emplacement de l'UUID dans l'URL.
+; EN: The redirect is NOT an authentication or proof of payment. Validate identity server-side.
+; FR: Cette URL N'EST PAS une authentification ni une preuve de paiement ; vérifiez l'identité côté site.
+ViewerPurchaseHelpURL = "https://example.invalid/currency-help"
+
+; EN: OPTIONAL separate MySQL access to the Robust group membership database.
+; FR: Connexion MySQL SÉPARÉE et FACULTATIVE à la base des groupes de Robust.
+; EN: Used ONLY in viewer group mode. No change to the [MySql] money connection.
+; FR: Utilisée UNIQUEMENT pour le mode groupe. Aucun changement à la connexion [MySql].
+; EN: false = group grants are rejected; balances and other money functions are unaffected.
+; FR: false = crédits de groupe refusés ; soldes et autres fonctions monétaires inchangés.
+ViewerGroupDatabaseEnabled = "false"
+
+; EN: Hostname of MySQL storing the group membership table.
+; FR: Nom de l'hôte MySQL contenant la table d'appartenance aux groupes.
+ViewerGroupDatabaseHost = "localhost"
+
+; EN: Port of this SECOND MySQL connection (usually 3306).
+; FR: Port de cette DEUXIÈME connexion MySQL (habituellement 3306).
+ViewerGroupDatabasePort = "3306"
+
+; EN: Name of the database containing group membership (e.g. robust).
+; FR: Nom de la base contenant les groupes (par exemple robust).
+ViewerGroupDatabaseName = "robust"
+
+; EN: Dedicated read-only MySQL user (SELECT on membership table ONLY).
+; FR: Utilisateur MySQL dédié en lecture seule (SELECT sur la table des membres UNIQUEMENT).
+ViewerGroupDatabaseUser = "CHANGE_ME_READ_ONLY"
+
+; EN: Password of the dedicated read-only user; keep it private.
+; FR: Mot de passe de l'utilisateur en lecture seule ; gardez-le privé.
+ViewerGroupDatabasePassword = "CHANGE_ME"
+
+; EN: Group membership table name inside ViewerGroupDatabaseName.
+; FR: Nom de la table des membres dans ViewerGroupDatabaseName.
+; EN: Only a table name is accepted, not "database.table".
+; FR: Indiquez uniquement la table, pas "base.table".
+ViewerGroupMembershipTable = "os_groups_membership"
+
+; EN: Required ONLY in group mode. Must be the actual non-zero UUID of an OpenSim group.
+; FR: Requis UNIQUEMENT pour group. UUID réel non nul d'un groupe OpenSim.
+; EN: Replace this placeholder with a real group UUID before enabling group grants.
+; FR: Remplacez cette valeur par le véritable UUID du groupe avant l'activation.
+CurrencyGroupID = "00000000-0000-0000-0000-000000000000"
+
+; EN: Require an email address for free viewer grant eligibility when enabled.
+; FR: Exige une adresse e-mail enregistrée pour recevoir des crédits gratuits, si activé.
+UserMailLock = "false"
+
+; EN: Allow zero-value transactions (important for free object purchases).
+; FR: Autorise les transactions à 0 (important pour les achats d'objets gratuits).
+EnableAmountZero = "true"
+
+; EN: UUID of the banker avatar used by banker operations, not the public viewer.
+; FR: UUID de l'avatar banquier, utilisé par les opérations bancaires, pas par le viewer public.
+; EN: Set the actual banker UUID; a zero UUID has broader legacy behavior.
+; FR: Renseignez l'UUID réel du banquier ; l'UUID nul a un comportement historique plus large.
 BankerAvatar = "00000000-0000-0000-0000-000000000000"
 
-; Enable forced money transfers via scripts (true/false).
-EnableForceTransfer = "true"
-; Allow scripts to send money (true/false).
-EnableScriptSendMoney = "true"
+; EN: Enable privileged forced money transfers; use only if required by your grid.
+; FR: Autorise les transferts forcés privilégiés ; activez seulement si nécessaire.
+EnableForceTransfer = "false"
 
-; Default balances for HyperGrid and guest users.
-HGAvatarDefaultBalance = "500"
-GuestAvatarDefaultBalance = "500"
+; EN: Allow script-initiated money transfers; enable only if your scripts need it.
+; FR: Autorise les transferts déclenchés par scripts ; à activer seulement si utile.
+EnableScriptSendMoney = "false"
 
-; Access key and IP address for MoneyScript integration.
-MoneyScriptAccessKey  = "123456789"
-MoneyScriptIPaddress  = "123.123.123.123"
+; EN: Initial Hypergrid avatar balance when HG access is enabled.
+; FR: Solde initial des avatars Hypergrid quand l'accès HG est activé.
+HGAvatarDefaultBalance = "25"
 
-; Enable currency support for HyperGrid and guest avatars (true/false).
+; EN: Starting balance for guest avatars (if supported and enabled).
+; FR: Solde initial des avatars invités (si pris en charge et activés).
+GuestAvatarDefaultBalance = "25"
+
+; EN: Secret used by MoneyScript integration; replace with a strong PRIVATE key.
+; FR: Secret utilisé par l'intégration MoneyScript ; remplacez par une clé forte et PRIVÉE.
+MoneyScriptAccessKey = "CHANGE_ME"
+
+; EN: Address used by the legacy MoneyScript integration (adapt to your architecture).
+; FR: Adresse utilisée par l'intégration MoneyScript historique (à adapter).
+MoneyScriptIPaddress = "127.0.0.1"
+
+; EN: Permit Hypergrid avatars to use the currency service.
+; FR: Autorise les avatars Hypergrid à utiliser le service monétaire.
 EnableHGAvatar = "true"
+
+; EN: Permit guest avatars to use the currency service.
+; FR: Autorise les avatars invités à utiliser le service monétaire.
 EnableGuestAvatar = "true"
 
-; Messages displayed to users when their balance is updated. 
-; Use {0} for the amount, {1} for the other party's name, and {2} for object names.
-BalanceMessageSendGift     = "Sent Gift L${0} to {1}."                ; For sending gifts.
-BalanceMessageReceiveGift  = "Received Gift L${0} from {1}."         ; For receiving gifts.
-BalanceMessagePayCharge    = "Paid the Money L${0} for creation."    ; For charges (e.g., uploads).
-BalanceMessageBuyObject    = "Bought the Object {2} from {1} by L${0}." ; For object purchases.
-BalanceMessageSellObject   = "{1} bought the Object {2} by L${0}."   ; For object sales.
-BalanceMessageLandSale     = "Paid the Money L${0} for Land."        ; For land purchases.
-BalanceMessageScvLandSale  = "Paid the Money L${0} for Land."        ; For land sales revenue.
-BalanceMessageGetMoney     = "Got the Money L${0} from {1}."         ; For receiving money from objects.
-BalanceMessageBuyMoney     = "Bought the Money L${0}."               ; For currency purchases.
-BalanceMessageRollBack     = "RollBack the Transaction: L${0} from/to {1}." ; For rollbacks.
-BalanceMessageSendMoney    = "Paid the Money L${0} to {1}."          ; For sending money.
-BalanceMessageReceiveMoney = "Received L${0} from {1}."              ; For receiving money.
+; --- BALANCE NOTIFICATIONS / NOTIFICATIONS DE SOLDE ---
+; EN: Messages are customizable. {0}=amount; {1}=other person's name; {2}=object.
+; FR: Messages personnalisables. {0}=montant ; {1}=nom de l'autre personne ; {2}=objet.
+; EN: These sample messages are in English; adapt them for your residents.
+; FR: Ces textes d'exemple sont en anglais ; traduisez-les pour vos résidents.
+
+; EN: Message to sender of an avatar gift. / FR: Message à l'expéditeur d'un don.
+BalanceMessageSendGift = "Sent Gift L${0} to {1}."
+
+; EN: Message to receiver of a gift. / FR: Message au destinataire d'un don.
+BalanceMessageReceiveGift = "Received Gift L${0} from {1}."
+
+; EN: Fee/charge notification (e.g. upload or group creation). / FR: Notification de frais.
+BalanceMessagePayCharge = ""
+
+; EN: Notification to buyer of an object. / FR: Notification à l'acheteur d'un objet.
+BalanceMessageBuyObject = "Bought the Object {2} from {1} by L${0}."
+
+; EN: Notification to seller of an object. / FR: Notification au vendeur d'un objet.
+BalanceMessageSellObject = "{1} bought the Object {2} by L${0}."
+
+; EN: Notification to purchaser of land. / FR: Notification à l'acheteur d'un terrain.
+BalanceMessageLandSale = "Paid the Money L${0} for Land."
+
+; EN: Notification to recipient of proceeds from a land sale.
+; FR: Notification au bénéficiaire du produit d'une vente de terrain.
+; EN: Correct setting name is RcvLandSale (NOT ScvLandSale).
+; FR: Le bon nom est RcvLandSale (et NON ScvLandSale).
+BalanceMessageRcvLandSale = ""
+
+; EN: Notification of money received from an object. / FR: Monnaie reçue d'un objet.
+BalanceMessageGetMoney = "Got the Money L${0} from {1}."
+
+; EN: Message displayed after a currency grant. / FR: Message affiché après un crédit de monnaie.
+BalanceMessageBuyMoney = "Bought the Money L${0}."
+
+; EN: Notification of a reverted transfer. / FR: Notification d'une transaction annulée.
+BalanceMessageRollBack = "RollBack the Transaction: L${0} from/to {1}."
+
+; EN: Notification when sending money. / FR: Notification lors de l'envoi d'argent.
+BalanceMessageSendMoney = "Paid the Money L${0} to {1}."
+
+; EN: Notification when receiving money. / FR: Notification lors de la réception d'argent.
+BalanceMessageReceiveMoney = "Received L${0} from {1}."
 
 [Certificate]
-; Sufficient configuration for the certificates is already done in OpenSimulator.
-; This should be disabled here.
+; EN: Legacy certificate options. Behavior depends on your HTTPS/TLS deployment.
+; FR: Options de certificat historiques ; leur usage dépend de votre déploiement HTTPS/TLS.
 
-; Certificate settings for secure connections:
-
-; CA certificate to validate client/server certificates.
+; EN: Optional certificate-authority file.
+; FR: Fichier facultatif de l'autorité de certification.
 ;CACertFilename = "cacert.crt"
 
-; HTTPS server certificate (server mode).
+; EN: Optional MoneyServer TLS server certificate file (PKCS#12).
+; FR: Certificat TLS facultatif du serveur MoneyServer (PKCS#12).
 ;ServerCertFilename = "server_cert.p12"
-;ServerCertPassword = "opensim"
 
-; Enable client certificate verification (true/false).
+; EN: Password for the server certificate; never publish the real value.
+; FR: Mot de passe du certificat serveur ; ne publiez jamais la vraie valeur.
+;ServerCertPassword = "CHANGE_ME"
+
+; EN: Require a valid client certificate where configured (true/false).
+; FR: Exige un certificat client valide si configuré (true/false).
+; EN: Do not enable without reviewing all connected simulator certificates.
+; FR: Ne l'activez pas sans vérifier les certificats des simulateurs raccordés.
 CheckClientCert = "false"
 
-; Enable server certificate verification (true/false).
+; EN: Check the remote server certificate if the configured transport supports it.
+; FR: Vérifie le certificat du serveur distant si le transport utilisé le permet.
 CheckServerCert = "false"
+
+; EN: Optional client-side certificate file (PKCS#12).
+; FR: Fichier de certificat client facultatif (PKCS#12).
 ;ClientCertFilename = "client_cert.p12"
-;ClientCertPassword = "opensim"
+
+; EN: Password for client-side certificate; keep private.
+; FR: Mot de passe du certificat client ; gardez-le privé.
+;ClientCertPassword = "CHANGE_ME"

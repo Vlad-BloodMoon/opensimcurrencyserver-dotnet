@@ -168,6 +168,34 @@ namespace OpenSim.Grid.MoneyServer
         public string m_CurrencyGroupName = "";
         public string m_CurrencyGroupID = "";
 
+
+        // Viewer currency distribution is disabled unless an operator explicitly opts
+        // into no-payment grants. Paid checkouts require a separate verified gateway.
+        private string m_ViewerCurrencyPurchaseMode = "disabled";
+        private bool m_AllowUnverifiedViewerGrants = false;
+        private int m_ViewerGrantMaxAmount = 100;
+        private int m_ViewerGrantDailyLimit = 1000;
+        private string m_ViewerPurchaseHelpURL = "";
+        private string m_ViewerGroupMembershipTable = "os_groups_membership";
+        // Optional isolated, read-only MySQL connection to the grid group database.
+        // Never reuse the money DB's credentials for the group lookup.
+        private bool m_ViewerGroupDatabaseEnabled = false;
+        private string m_ViewerGroupDatabaseHost = "";
+        private string m_ViewerGroupDatabaseName = "";
+        private string m_ViewerGroupDatabaseUser = "";
+        private string m_ViewerGroupDatabasePassword = "";
+        private uint m_ViewerGroupDatabasePort = 3306;
+
+        private readonly object m_viewerQuoteLock = new object();
+        private readonly Dictionary<string, ViewerCurrencyQuote> m_viewerQuotes = new Dictionary<string, ViewerCurrencyQuote>();
+
+        private sealed class ViewerCurrencyQuote
+        {
+            public string AgentId;
+            public string SecureSessionId;
+            public int Amount;
+            public DateTime ExpiresUtc;
+        }
         // Script settings
         private bool m_scriptSendMoney = false;
         private string m_scriptAccessKey = "";
@@ -312,6 +340,28 @@ namespace OpenSim.Grid.MoneyServer
 
             m_CurrencyGroupName = m_server_config.GetString("CurrencyGroupName", m_CurrencyGroupName);
             m_CurrencyGroupID = m_server_config.GetString("CurrencyGroupID", m_CurrencyGroupID);
+            m_ViewerCurrencyPurchaseMode = m_server_config.GetString("ViewerCurrencyPurchaseMode", "disabled").Trim().ToLowerInvariant();
+            m_AllowUnverifiedViewerGrants = m_server_config.GetBoolean("AllowUnverifiedViewerGrants", false);
+            m_ViewerGrantMaxAmount = Math.Max(0, m_server_config.GetInt("ViewerGrantMaxAmount", 100));
+            m_ViewerGrantDailyLimit = Math.Max(0, m_server_config.GetInt("ViewerGrantDailyLimit", 1000));
+            m_ViewerPurchaseHelpURL = m_server_config.GetString("ViewerPurchaseHelpURL", "").Trim();
+            m_ViewerGroupMembershipTable = m_server_config.GetString("ViewerGroupMembershipTable", "os_groups_membership").Trim();
+            m_ViewerGroupDatabaseEnabled = m_server_config.GetBoolean("ViewerGroupDatabaseEnabled", false);
+            m_ViewerGroupDatabaseHost = m_server_config.GetString("ViewerGroupDatabaseHost", "").Trim();
+            m_ViewerGroupDatabaseName = m_server_config.GetString("ViewerGroupDatabaseName", "").Trim();
+            m_ViewerGroupDatabaseUser = m_server_config.GetString("ViewerGroupDatabaseUser", "").Trim();
+            m_ViewerGroupDatabasePassword = m_server_config.GetString("ViewerGroupDatabasePassword", "");
+            int groupPort = m_server_config.GetInt("ViewerGroupDatabasePort", 3306);
+            m_ViewerGroupDatabasePort = groupPort > 0 && groupPort <= 65535 ? (uint)groupPort : 0;
+
+            if (m_ViewerCurrencyPurchaseMode != "disabled" && m_ViewerCurrencyPurchaseMode != "group" && m_ViewerCurrencyPurchaseMode != "all")
+            {
+                m_log.ErrorFormat("[VIEWER CURRENCY]: Unknown mode '{0}'; disabling purchases.", m_ViewerCurrencyPurchaseMode);
+                m_ViewerCurrencyPurchaseMode = "disabled";
+            }
+            if (m_ViewerCurrencyPurchaseMode != "disabled" && !m_AllowUnverifiedViewerGrants)
+                m_log.Warn("[VIEWER CURRENCY]: Viewer grants remain blocked. AllowUnverifiedViewerGrants=false; no payment gateway is connected.");
+
 
             if (m_CurrencyMaximum <= 0) m_CurrencyMaximum = 1000;
 
@@ -743,134 +793,354 @@ namespace OpenSim.Grid.MoneyServer
         // ##################     Currency Buy     ##################
         #region Currency Buy
 
-        private void CurrencyProcessPHP(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
-        {
-            m_log.InfoFormat("[CURRENCY PROCESS PHP]: Currency Process Starting...");
 
-            if (httpRequest == null || httpResponse == null)
+        private static Hashtable ViewerCurrencyDenied(string reason, string url)
+        {
+            return new Hashtable {
+                { "success", false },
+                { "errorMessage", reason },
+                { "errorURI", url ?? "" },
+                { "message", reason }
+            };
+        }
+
+        // Build the checkout link from the avatar UUID supplied by the viewer.
+        // Do not trust or pass through arbitrary agentId text in a redirect URL.
+        private string ViewerPurchaseUrlForAgent(string agentId)
+        {
+            string url = m_ViewerPurchaseHelpURL ?? "";
+            Guid parsedAgent;
+            if (string.IsNullOrWhiteSpace(url) || !Guid.TryParse(agentId, out parsedAgent) ||
+                parsedAgent == Guid.Empty)
+                return url;
+
+            // Explicit placeholder permits operators to position the UUID anywhere
+            // in the configured URL, while plain URLs get a standard uuid query key.
+            string uuid = parsedAgent.ToString("D");
+            if (url.IndexOf("{uuid}", StringComparison.OrdinalIgnoreCase) >= 0)
+                return System.Text.RegularExpressions.Regex.Replace(
+                    url, @"\{uuid\}", uuid, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+            string separator = url.Contains("?") ? "&" : "?";
+            return url + separator + "uuid=" + uuid;
+        }
+
+        // Every purchase entry point uses this common, fail-closed authorization.
+        // "group" and "all" are explicitly FREE GRANTS, not paid checkout modes.
+        private bool IsViewerGrantEligible(string agentId, string secureSessionId, int amount, out string reason)
+        {
+            reason = "Currency purchase is disabled on this grid. Use the grid's official purchase service.";
+            if (m_ViewerCurrencyPurchaseMode == "disabled" || !m_AllowUnverifiedViewerGrants)
+                return false;
+            if (!string.Equals(m_CurrencyOnOff, "on", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (m_ViewerGrantMaxAmount <= 0 || m_ViewerGrantDailyLimit <= 0)
+                return false;
+            if (amount <= 0 || amount > m_ViewerGrantMaxAmount || amount > m_ViewerGrantDailyLimit)
             {
-                m_log.Error("[CURRENCY PROCESS PHP]: Invalid request or response object.");
-                httpResponse.StatusCode = 400;
-                httpResponse.RawBuffer = Encoding.UTF8.GetBytes("<response>Invalid request</response>");
-                return;
+                reason = "The requested grant is outside the configured limit.";
+                return false;
+            }
+            UUID avatar;
+            if (!UUID.TryParse(agentId, out avatar) || avatar == UUID.Zero)
+            {
+                reason = "Invalid avatar identity.";
+                return false;
+            }
+            // The UUID alone is public. Verify the viewer's secure session
+            // against the server-side session established by ClientLogin.
+            bool validSession = false;
+            if (m_secureSessionDic != null)
+            {
+                lock (m_secureSessionDic)
+                {
+                    string known;
+                    validSession = !string.IsNullOrEmpty(secureSessionId) &&
+                        m_secureSessionDic.TryGetValue(agentId, out known) &&
+                        string.Equals(known, secureSessionId, StringComparison.Ordinal);
+                }
+            }
+            if (!validSession)
+            {
+                reason = "Currency session is not valid. Please relog and try again.";
+                return false;
+            }
+
+            bool requireGroup = m_ViewerCurrencyPurchaseMode == "group" || m_CurrencyGroupOnly;
+            if (requireGroup)
+            {
+                UUID group;
+                if (!UUID.TryParse(m_CurrencyGroupID, out group) || group == UUID.Zero)
+                {
+                    reason = "Currency grants require a valid configured group UUID.";
+                    return false;
+                }
+                if (!IsViewerUserInGroup(agentId, group.ToString()))
+                {
+                    reason = "Currency grants are restricted to the configured group.";
+                    return false;
+                }
+            }
+            if (m_UserMailLock && !UserMailLock(agentId))
+            {
+                reason = "Currency grants require a registered email address.";
+                return false;
+            }
+            reason = "";
+            return true;
+        }
+
+        // Optional separate database, used only for checking group membership.
+        // No privileges on the money database are granted to this connection.
+        // If not configured, inaccessible, or malformed, a group grant is DENIED.
+        private bool IsViewerUserInGroup(string agentId, string groupId)
+        {
+            if (!m_ViewerGroupDatabaseEnabled)
+            {
+                m_log.Warn("[VIEWER CURRENCY]: Group DB lookup not enabled; group grant denied.");
+                return false;
+            }
+            if (string.IsNullOrWhiteSpace(m_ViewerGroupDatabaseHost) ||
+                string.IsNullOrWhiteSpace(m_ViewerGroupDatabaseName) ||
+                string.IsNullOrWhiteSpace(m_ViewerGroupDatabaseUser) ||
+                string.IsNullOrWhiteSpace(m_ViewerGroupDatabasePassword) ||
+                m_ViewerGroupDatabasePort == 0 ||
+                !Regex.IsMatch(m_ViewerGroupMembershipTable ?? "", @"^[A-Za-z0-9_]+$"))
+            {
+                m_log.Error("[VIEWER CURRENCY]: Missing or invalid group database settings; group grant denied.");
+                return false;
             }
 
             try
             {
-                string requestBody;
-                using (var reader = new StreamReader(httpRequest.InputStream, Encoding.UTF8))
+                var builder = new MySqlConnectionStringBuilder
                 {
-                    requestBody = reader.ReadToEnd();
-                }
-
-                XmlDocument doc = new XmlDocument();
-                doc.LoadXml(requestBody);
-
-                XmlNode methodNameNode = doc.SelectSingleNode("/methodCall/methodName");
-                if (methodNameNode == null)
+                    Server = m_ViewerGroupDatabaseHost,
+                    Database = m_ViewerGroupDatabaseName,
+                    UserID = m_ViewerGroupDatabaseUser,
+                    Password = m_ViewerGroupDatabasePassword,
+                    Port = m_ViewerGroupDatabasePort,
+                    Pooling = true,
+                    ConnectionTimeout = 5,
+                    DefaultCommandTimeout = 5
+                };
+                using (var connection = new MySqlConnection(builder.ConnectionString))
                 {
-                    throw new Exception("Missing method name in XML-RPC request.");
-                }
-
-                string methodName = methodNameNode.InnerText;
-
-                Hashtable parameters = ExtractXmlRpcParams(doc);
-
-                string agentId = parameters["agentId"]?.ToString();
-                string secureSessionId = parameters["secureSessionId"]?.ToString();
-                int currencyBuy = int.Parse(parameters["currencyBuy"]?.ToString() ?? "0");
-
-                m_log.InfoFormat("[CURRENCY PROCESS PHP]: Parsed values - AgentId: {0}, CurrencyBuy: {1}, SecureSessionId: {2}", agentId, currencyBuy, secureSessionId);
-
-                string transactionID = parameters["transactionID"]?.ToString();
-                string userID = parameters["agentId"]?.ToString();
-                int amount = int.Parse(parameters["currencyBuy"]?.ToString() ?? "0");
-
-                if (string.IsNullOrEmpty(transactionID))
-                {
-                    transactionID = secureSessionId;
-                }
-
-                m_log.InfoFormat("[CURRENCY PROCESS PHP]: Parsed values - transactionID: {0}, userID: {1}, amount: {2}", transactionID, userID, amount);
-
-                if (m_CurrencyGroupOnly && m_CurrencyGroupID != "00000000-0000-0000-0000-000000000000" && !IsUserInGroup(agentId, m_CurrencyGroupID))
-                {
-                    m_log.InfoFormat("[CURRENCY PROCESS PHP]: User {0} is not a member of the required group {1}.", agentId, m_CurrencyGroupID);
-                    httpResponse.StatusCode = 403;
-                    httpResponse.RawBuffer = Encoding.UTF8.GetBytes("<response>User is not a member of the required group</response>");
-                    return;
-                }
-
-                if (m_UserMailLock && !UserMailLock(agentId))
-                {
-                    m_log.InfoFormat("[CURRENCY PROCESS PHP]: User {0} does not have a registered email address.", agentId);
-                    httpResponse.StatusCode = 403;
-                    httpResponse.RawBuffer = Encoding.UTF8.GetBytes("<response>User does not have a registered email address</response>");
-                    return;
-                }
-
-                if (m_CurrencyOnOff != "off" && !CheckGroupMoney(agentId, m_CurrencyGroupID))
-                {
-                    m_log.Info("[CURRENCY PROCESS PHP]: Currency purchase is turned off for this user.");
-                    httpResponse.StatusCode = 403;
-                    httpResponse.RawBuffer = Encoding.UTF8.GetBytes("<response>Currency purchase is turned off</response>");
-                    return;
-                }
-
-                m_log.InfoFormat("[CURRENCY PROCESS PHP]: Currency Maximum loaded: {0}", m_CurrencyMaximum);
-
-                if (methodName == "getCurrencyQuote")
-                {
-                    Hashtable quoteResponse = PerformGetCurrencyQuote(agentId, currencyBuy, secureSessionId);
-
-                    int excessAmount = CheckMaximumMoney(agentId, m_CurrencyMaximum);
-                    if (excessAmount > 0)
+                    connection.Open();
+                    // Table identifier is strictly validated; actual values are SQL parameters.
+                    string sql = "SELECT EXISTS(SELECT 1 FROM `" +
+                        m_ViewerGroupMembershipTable + "` WHERE PrincipalID=@agent AND GroupID=@group LIMIT 1)";
+                    using (var command = new MySqlCommand(sql, connection))
                     {
-                        quoteResponse["message"] = $"Your balance was reduced by {excessAmount} to enforce the maximum limit.";
+                        command.CommandTimeout = 5;
+                        command.Parameters.AddWithValue("@agent", agentId);
+                        command.Parameters.AddWithValue("@group", groupId);
+                        return Convert.ToInt32(command.ExecuteScalar()) == 1;
                     }
-
-                    XmlRpcResponse xmlResponse = new XmlRpcResponse { Value = quoteResponse };
-                    httpResponse.StatusCode = 200;
-                    httpResponse.RawBuffer = Encoding.UTF8.GetBytes(xmlResponse.ToString());
-                }
-                else if (methodName == "buyCurrency")
-                {
-                    Hashtable purchaseResponse = PerformBuyCurrency(agentId, currencyBuy, secureSessionId);
-
-                    if ((bool)purchaseResponse["success"])
-                    {
-                        m_log.Info("[CURRENCY PROCESS PHP]: Purchase successful. Proceeding to credit currency.");
-                        PerformMoneyTransfer("BANKER", agentId, currencyBuy);
-                        UpdateBalance(agentId, "Currency purchase successful.");
-
-                        CheckMaximumMoney(agentId, m_CurrencyMaximum);
-
-                        XmlRpcResponse xmlResponse = new XmlRpcResponse { Value = purchaseResponse };
-                        httpResponse.StatusCode = 200;
-                        httpResponse.RawBuffer = Encoding.UTF8.GetBytes(xmlResponse.ToString());
-                    }
-                    else
-                    {
-                        m_log.Error("[CURRENCY PROCESS PHP]: Currency purchase failed.");
-                        httpResponse.StatusCode = 400;
-                        httpResponse.RawBuffer = Encoding.UTF8.GetBytes("<response>Currency purchase failed</response>");
-                    }
-                }
-                else
-                {
-                    m_log.ErrorFormat("[CURRENCY PROCESS PHP]: Unknown method name: {0}", methodName);
-                    httpResponse.StatusCode = 400;
-                    httpResponse.RawBuffer = Encoding.UTF8.GetBytes("<response>Invalid method name</response>");
                 }
             }
             catch (Exception ex)
             {
-                m_log.ErrorFormat("[CURRENCY PROCESS PHP]: Error processing request. Error: {0}", ex.ToString());
-                httpResponse.StatusCode = 500;
-                httpResponse.RawBuffer = Encoding.UTF8.GetBytes("<response>Error</response>");
+                // Do not leak connection strings or passwords through exception messages.
+                m_log.WarnFormat("[VIEWER CURRENCY]: Group DB lookup failed ({0}); group grant denied.",
+                    ex.GetType().Name);
+                return false;
             }
         }
 
+        private Hashtable ViewerCurrencyRequest(string method, Hashtable parameters)
+        {
+            if (parameters == null)
+                return ViewerCurrencyDenied("Missing currency request data.", m_ViewerPurchaseHelpURL);
+            string agentId = Convert.ToString(parameters["agentId"]) ?? "";
+            string session = Convert.ToString(parameters["secureSessionId"]) ?? "";
+            string purchaseUrl = ViewerPurchaseUrlForAgent(agentId);
+            int amount;
+            if (!int.TryParse(Convert.ToString(parameters["currencyBuy"]), out amount))
+                return ViewerCurrencyDenied("Invalid currency amount.", purchaseUrl);
+            string reason;
+            if (!IsViewerGrantEligible(agentId, session, amount, out reason))
+            {
+                m_log.WarnFormat("[VIEWER CURRENCY]: Denied method={0}, agent={1}, reason={2}", method, agentId, reason);
+                return ViewerCurrencyDenied(reason, purchaseUrl);
+            }
+
+            if (method == "getCurrencyQuote")
+            {
+                string token = Guid.NewGuid().ToString();
+                lock (m_viewerQuoteLock)
+                {
+                    // Evict old quotes; each fresh quote is valid for 2 minutes.
+                    foreach (string key in new List<string>(m_viewerQuotes.Keys))
+                        if (m_viewerQuotes[key].ExpiresUtc <= DateTime.UtcNow)
+                            m_viewerQuotes.Remove(key);
+                    m_viewerQuotes[token] = new ViewerCurrencyQuote {
+                        AgentId = agentId, SecureSessionId = session,
+                        Amount = amount, ExpiresUtc = DateTime.UtcNow.AddMinutes(2)
+                    };
+                }
+                return new Hashtable {
+                    { "success", true },
+                    { "currency", new Hashtable { { "estimatedCost", 0 }, { "currencyBuy", amount } } },
+                    { "confirm", token }
+                };
+            }
+
+            if (method != "buyCurrency")
+                return ViewerCurrencyDenied("Unknown currency operation.", purchaseUrl);
+
+            string confirm = Convert.ToString(parameters["confirm"]) ?? "";
+            lock (m_viewerQuoteLock)
+            {
+                ViewerCurrencyQuote quote;
+                if (string.IsNullOrEmpty(confirm) || !m_viewerQuotes.TryGetValue(confirm, out quote))
+                    return ViewerCurrencyDenied("Currency quote missing or already used. Request a new quote.", purchaseUrl);
+                // Consume before executing the grant to prevent replay and concurrent credits.
+                m_viewerQuotes.Remove(confirm);
+                if (quote.ExpiresUtc <= DateTime.UtcNow ||
+                    quote.AgentId != agentId || quote.SecureSessionId != session || quote.Amount != amount)
+                    return ViewerCurrencyDenied("Currency quote expired or did not match the purchase.", purchaseUrl);
+            }
+
+            if (!GrantViewerCurrencyAtomically(agentId, amount, confirm, out reason))
+                return ViewerCurrencyDenied(reason, purchaseUrl);
+
+            UpdateBalance(agentId, "Currency grant received.");
+            m_log.InfoFormat("[VIEWER CURRENCY]: Authorized FREE grant: {0} units to {1}", amount, agentId);
+            return new Hashtable { { "success", true } };
+        }
+
+        // Account credit and journal entry must commit together. The balance
+        // row serializes grants for the same recipient, including daily caps.
+        private bool GrantViewerCurrencyAtomically(string agentId, int amount, string confirm, out string reason)
+        {
+            reason = "Currency grant could not be completed.";
+            MySQLSuperManager dbm = null;
+            try
+            {
+                dbm = GetLockedConnection();
+                using (MySqlTransaction tx = dbm.Manager.dbcon.BeginTransaction())
+                {
+                    int balance;
+                    using (MySqlCommand cmd = new MySqlCommand(
+                        "SELECT balance FROM balances WHERE user = @agent FOR UPDATE", dbm.Manager.dbcon, tx))
+                    {
+                        cmd.Parameters.AddWithValue("@agent", agentId);
+                        object value = cmd.ExecuteScalar();
+                        if (value == null || value == DBNull.Value)
+                        {
+                            tx.Rollback();
+                            reason = "No currency balance account exists for this avatar.";
+                            return false;
+                        }
+                        balance = Convert.ToInt32(value);
+                    }
+                    if (balance < 0 || (long)balance + amount > m_CurrencyMaximum ||
+                        (long)balance + amount > int.MaxValue)
+                    {
+                        tx.Rollback();
+                        reason = "Grant would exceed the account balance limit.";
+                        return false;
+                    }
+
+                    long dayStart = (long)(DateTime.UtcNow.Date - new DateTime(1970, 1, 1)).TotalSeconds;
+                    long totalToday;
+                    using (MySqlCommand cmd = new MySqlCommand(
+                        "SELECT COALESCE(SUM(amount),0) FROM transactions " +
+                        "WHERE receiver=@agent AND commonName='VIEWER_GRANT' AND time>=@start AND status=1",
+                        dbm.Manager.dbcon, tx))
+                    {
+                        cmd.Parameters.AddWithValue("@agent", agentId);
+                        cmd.Parameters.AddWithValue("@start", dayStart);
+                        totalToday = Convert.ToInt64(cmd.ExecuteScalar());
+                    }
+                    if (totalToday + amount > m_ViewerGrantDailyLimit)
+                    {
+                        tx.Rollback();
+                        reason = "The daily currency grant limit has been reached.";
+                        return false;
+                    }
+
+                    using (MySqlCommand cmd = new MySqlCommand(
+                        "UPDATE balances SET balance=@balance WHERE user=@agent", dbm.Manager.dbcon, tx))
+                    {
+                        cmd.Parameters.AddWithValue("@balance", balance + amount);
+                        cmd.Parameters.AddWithValue("@agent", agentId);
+                        if (cmd.ExecuteNonQuery() != 1)
+                        {
+                            tx.Rollback();
+                            return false;
+                        }
+                    }
+
+                    using (MySqlCommand cmd = new MySqlCommand(
+                        "INSERT INTO transactions (UUID,sender,receiver,amount,senderBalance,receiverBalance," +
+                        "objectUUID,objectName,regionHandle,regionUUID,type,time,secure,status,commonName,description) " +
+                        "VALUES (@id,@sender,@receiver,@amount,-1,@balance,NULL,NULL,'0',@region,999,@time,@secure,1," +
+                        "'VIEWER_GRANT',@description)", dbm.Manager.dbcon, tx))
+                    {
+                        cmd.Parameters.AddWithValue("@id", UUID.Random().ToString());
+                        cmd.Parameters.AddWithValue("@sender", UUID.Zero.ToString());
+                        cmd.Parameters.AddWithValue("@receiver", agentId);
+                        cmd.Parameters.AddWithValue("@amount", amount);
+                        cmd.Parameters.AddWithValue("@balance", balance + amount);
+                        cmd.Parameters.AddWithValue("@region", UUID.Zero.ToString());
+                        cmd.Parameters.AddWithValue("@time", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                        cmd.Parameters.AddWithValue("@secure", confirm);
+                        cmd.Parameters.AddWithValue("@description", "Explicit grid-authorized free viewer currency grant");
+                        cmd.ExecuteNonQuery();
+                    }
+                    tx.Commit();
+                    reason = "";
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                m_log.ErrorFormat("[VIEWER CURRENCY]: Grant transaction failed: {0}", ex.Message);
+                return false;
+            }
+            finally
+            {
+                if (dbm != null) dbm.Release();
+            }
+        }
+
+        private void CurrencyProcessPHP(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
+        {
+            if (httpResponse == null)
+                return;
+            if (httpRequest == null)
+            {
+                httpResponse.StatusCode = 400;
+                httpResponse.RawBuffer = Encoding.UTF8.GetBytes("Invalid currency request.");
+                return;
+            }
+            try
+            {
+                string requestBody;
+                using (var reader = new StreamReader(httpRequest.InputStream, Encoding.UTF8))
+                    requestBody = reader.ReadToEnd();
+                XmlDocument doc = new XmlDocument();
+                doc.LoadXml(requestBody);
+                XmlNode methodNode = doc.SelectSingleNode("/methodCall/methodName");
+                if (methodNode == null) throw new InvalidOperationException("Missing XML-RPC method");
+                Hashtable result = ViewerCurrencyRequest(methodNode.InnerText, ExtractXmlRpcParams(doc));
+                XmlRpcResponse reply = new XmlRpcResponse { Value = result };
+                // HTTP 200 is required for Firestorm to read errorMessage/errorURI.
+                httpResponse.StatusCode = 200;
+                httpResponse.RawBuffer = Encoding.UTF8.GetBytes(reply.ToString());
+            }
+            catch (Exception ex)
+            {
+                m_log.WarnFormat("[VIEWER CURRENCY]: Invalid HTTP currency request: {0}", ex.Message);
+                XmlRpcResponse reply = new XmlRpcResponse {
+                    Value = ViewerCurrencyDenied("Invalid currency purchase request.", m_ViewerPurchaseHelpURL)
+                };
+                httpResponse.StatusCode = 200;
+                httpResponse.RawBuffer = Encoding.UTF8.GetBytes(reply.ToString());
+            }
+        }
 
         private bool UserMailLock(string userID)
         {
@@ -911,82 +1181,6 @@ namespace OpenSim.Grid.MoneyServer
             catch (Exception ex)
             {
                 m_log.ErrorFormat("[USER MAIL LOCK]: Error checking user email: {0}", ex.Message);
-                return false;
-            }
-            finally
-            {
-                dbm.Release();
-            }
-        }
-
-        private bool CheckGroupMoney(string agentId, string groupId)
-        {
-            m_log.InfoFormat("[CHECK GROUP MONEY]: Checking group membership for agentId: {0}, groupId: {1}", agentId, groupId);
-
-            if (string.IsNullOrEmpty(groupId) || groupId == "00000000-0000-0000-0000-000000000000")
-            {
-                m_log.Info("[CHECK GROUP MONEY]: groupId is empty or set to accept all groups, returning true");
-                return true;
-            }
-
-            MySQLSuperManager dbm = GetLockedConnection();
-
-            try
-            {
-                string sql = "SELECT COUNT(*) FROM os_groups_membership WHERE PrincipalID = ?agentId AND GroupID = ?groupId";
-                using (MySqlCommand cmd = new MySqlCommand(sql, dbm.Manager.dbcon))
-                {
-                    cmd.Parameters.AddWithValue("?agentId", agentId);
-                    cmd.Parameters.AddWithValue("?groupId", groupId);
-
-                    int count = Convert.ToInt32(cmd.ExecuteScalar());
-                    m_log.InfoFormat("[CHECK GROUP MONEY]: Query result: count={0}", count);
-                    return count > 0;
-                }
-            }
-            catch (Exception ex)
-            {
-                m_log.ErrorFormat("[CHECK GROUP MONEY]: Error checking group membership: {0}", ex.Message);
-                return false;
-            }
-            finally
-            {
-                dbm.Release();
-            }
-        }
-
-
-        // Überprüfen, ob der Benutzer Mitglied der angegebenen Gruppe ist
-        private bool IsUserInGroup(string agentId, string groupId)
-        {
-            // IClientAPI
-            m_log.DebugFormat("[IsUserInGroup]: Checking group membership for agentId={0}, groupId={1}", agentId, groupId);
-
-            if (string.IsNullOrEmpty(groupId))
-            {
-                m_log.Debug("[IsUserInGroup]: groupId is empty, returning true");
-                return true; // Keine Einschränkung, wenn groupId nicht gesetzt ist
-            }
-
-            MySQLSuperManager dbm = GetLockedConnection();
-
-            try
-            {
-                // SQL-Abfrage zum Überprüfen der Gruppenmitgliedschaft
-                string sql = "SELECT COUNT(*) FROM os_groups_membership WHERE PrincipalID = ?agentId AND GroupID = ?groupId";
-                using (MySqlCommand cmd = new MySqlCommand(sql, dbm.Manager.dbcon))
-                {
-                    cmd.Parameters.AddWithValue("?agentId", agentId);
-                    cmd.Parameters.AddWithValue("?groupId", groupId);
-
-                    int count = Convert.ToInt32(cmd.ExecuteScalar());
-                    m_log.DebugFormat("[IsUserInGroup]: Query result: count={0}", count);
-                    return count > 0;
-                }
-            }
-            catch (Exception ex)
-            {
-                m_log.ErrorFormat("[IsUserInGroup]: Error checking group membership: {0}", ex.Message);
                 return false;
             }
             finally
@@ -1077,153 +1271,20 @@ namespace OpenSim.Grid.MoneyServer
             return parameters;
         }
 
-        private Hashtable PerformGetCurrencyQuote(string agentId, int currencyBuy, string secureSessionId)
-        {
-            m_log.InfoFormat("[PERFORM GET CURRENCY QUOTE]: Generating currency quote for AgentId: {0}", agentId);
-
-            int rate = 100; // 1 = 100L$
-            return new Hashtable
-            {
-                { "success", true },
-                { "currency", new Hashtable
-                    {
-                        { "estimatedCost", currencyBuy / rate }, // Kosten in 
-                        { "currencyBuy", currencyBuy }          // Angeforderte Spielwährung
-                    }
-                },
-                { "confirm", Guid.NewGuid().ToString() }
-            };
-        }
-
-        private Hashtable PerformBuyCurrency(string agentId, int currencyBuy, string secureSessionId)
-        {
-            if (string.IsNullOrEmpty(agentId))
-            {
-                m_log.Error("[PERFORM BUY CURRENCY]: AgentId is null or empty.");
-                return new Hashtable
-                {
-                    { "success", false },
-                    { "message", "AgentId is required." }
-                };
-            }
-
-            if (currencyBuy <= 0)
-            {
-                m_log.Error("[PERFORM BUY CURRENCY]: Invalid currencyBuy amount.");
-                return new Hashtable
-                {
-                    { "success", false },
-                    { "message", "Invalid currencyBuy amount." }
-                };
-            }
-
-            m_log.InfoFormat("[PERFORM BUY CURRENCY]: Processing currency purchase for AgentId: {0}, Amount: {1}", agentId, currencyBuy);
-            return new Hashtable
-            {
-                { "success", true },
-                { "message", $"Successfully purchased {currencyBuy}L$ for {agentId}" }
-            };
-        }
         public XmlRpcResponse getCurrencyQuote(XmlRpcRequest request, IPEndPoint remoteClient)
         {
-            int amount = 0;
-
-            // Protokolliere die eingehende XML-Anfrage
-            m_log.InfoFormat("[GET CURRENCY QUOTE]: Incoming XML Request: {0}", ToXmlString((Hashtable)request.Params[0]));
-
-            try
-            {
-                Hashtable requestData = (Hashtable)request.Params[0];
-                amount = (int)requestData["currencyBuy"];
-            }
-            catch (Exception ex)
-            {
-                m_log.ErrorFormat("[GET CURRENCY QUOTE]: Error parsing request: {0}", ex.Message);
-            }
-
-            // Berechnung und Antwortvorbereitung
-            Hashtable currencyResponse = new Hashtable
-            {
-                { "estimatedCost", amount * 0.01 }, // Berechnung für Kosten
-                { "currencyBuy", amount }
-            };
-
-            Hashtable quoteResponse = new Hashtable
-            {
-                { "success", true },
-                { "currency", currencyResponse },
-                { "confirm", Guid.NewGuid().ToString() }
-            };
-
-            // Protokolliere die Antwort, bevor sie zurückgegeben wird
-            m_log.InfoFormat("[GET CURRENCY QUOTE]: XML Response: {0}", ToXmlString(quoteResponse));
-
-            // Erstelle die Antwort
-            XmlRpcResponse returnval = new XmlRpcResponse { Value = quoteResponse };
-
-            // Füge ein weiteres Log hinzu, um sicherzustellen, dass die Antwort korrekt erstellt wurde
-            m_log.InfoFormat("[GET CURRENCY QUOTE]: Returning response for getCurrencyQuote: {0}", ToXmlString((Hashtable)returnval.Value));
-
-            return returnval;
+            Hashtable payload = request != null && request.Params != null &&
+                request.Params.Count > 0 ? request.Params[0] as Hashtable : null;
+            return new XmlRpcResponse { Value = ViewerCurrencyRequest("getCurrencyQuote", payload) };
         }
+
         public XmlRpcResponse buyCurrency(XmlRpcRequest request, IPEndPoint remoteClient)
         {
-            Hashtable requestData = (Hashtable)request.Params[0];
-            string agentId = requestData["agentId"]?.ToString();
-            int amount = (int)requestData["currencyBuy"];
-
-            // Protokolliere die eingehende XML-Anfrage
-            m_log.InfoFormat("[BUY CURRENCY]: Incoming XML Request: {0}", ToXmlString((Hashtable)request.Params[0]));
-
-            // Verarbeite den Kauf und logge die Details
-            m_log.InfoFormat("[BUY CURRENCY]: Processing currency purchase for AgentId: {0}, Amount: {1}, Banker: {2}", agentId, amount, m_bankerAvatar);
-
-            // Hier erfolgt der Transfer an den Money Banker (BankerAvatar als Sender)
-            string senderID = m_bankerAvatar;  // Der Sender ist der BankerAvatar
-            string receiverID = agentId;       // Der Empfänger ist der Agent
-            UUID transactionUUID = UUID.Random(); // Eine eindeutige Transaktions-ID für die Transaktion
-
-            Hashtable responseData = new Hashtable();
-            responseData["success"] = false;
-
-            // Versuche, die Transaktion auszuführen
-            try
-            {
-                // Logge die Übertragung
-                m_log.InfoFormat("[MONEY XMLRPC]: handlePayMoneyCharge: Transferring money from {0} to {1}, Amount = {2}", senderID, receiverID, amount);
-
-                // Führe die tatsächliche Transaktion durch, indem die handlePayMoneyCharge-Methode aufgerufen wird
-                XmlRpcResponse transferResponse = handlePayMoneyCharge(request, remoteClient); // Übergibt die Anfrage an die tatsächliche Überweisungsmethode
-
-                // Überprüfe, ob die Antwort erfolgreich war
-                if (transferResponse != null && transferResponse.Value is Hashtable transferResult &&
-                    transferResult.ContainsKey("success") && (bool)transferResult["success"])
-                {
-                    // Wenn die Transaktion erfolgreich war, setze die Antwortdaten
-                    responseData["success"] = true;
-                    responseData["message"] = $"Successfully purchased {amount} currency for AgentId {agentId}";
-                }
-                else
-                {
-                    // Fehler bei der Überweisung
-                    responseData["message"] = "Currency purchase failed during money transfer.";
-                }
-            }
-            catch (Exception ex)
-            {
-                // Fehlerbehandlung
-                m_log.Error($"[BUY CURRENCY]: Error processing currency purchase: {ex.Message}");
-                responseData["message"] = "Currency purchase failed.";
-            }
-
-            // Erstelle die Antwort
-            XmlRpcResponse returnval = new XmlRpcResponse { Value = responseData };
-
-            // Protokolliere die XML-Antwort
-            m_log.InfoFormat("[BUY CURRENCY]: XML Response: {0}", ToXmlString(responseData));
-
-            return returnval;
+            Hashtable payload = request != null && request.Params != null &&
+                request.Params.Count > 0 ? request.Params[0] as Hashtable : null;
+            return new XmlRpcResponse { Value = ViewerCurrencyRequest("buyCurrency", payload) };
         }
+
         public new bool PerformMoneyTransfer(string senderID, string receiverID, int amount)
         {
             //m_log.InfoFormat("[MONEY TRANSFER]: Transferring {0} from {1} to {2}.", amount, senderID, receiverID);
